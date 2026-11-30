@@ -381,6 +381,22 @@ fn a_share_is_installed_from_the_files_beside_the_installer_then_from_the_releas
     };
     let again = setup(root.path(), &offline, beside.path(), &mut |_, _| ()).unwrap();
     assert_eq!(again, installed);
+    // The installer's folder without the release's other files (the supervisor keeps only it):
+    // what is in place and the release's is not asked of the network either.
+    for name in [LAUNCHER, BOOTSTRAP, ADMIN] {
+        std::fs::remove_file(beside.path().join(name)).unwrap();
+    }
+    let mut heard = Vec::new();
+    let again = setup(root.path(), &offline, beside.path(), &mut |step, line| {
+        heard.push((step, line))
+    })
+    .unwrap();
+    assert_eq!(again, installed);
+    assert_eq!(heard.len(), 7, "{heard:#?}");
+    assert!(
+        heard.iter().all(|(step, _)| *step != Step::Checked),
+        "nothing was downloaded: {heard:?}"
+    );
 }
 
 /// Opened again in the folder it installed, the installer finds the root program beside it with

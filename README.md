@@ -37,15 +37,11 @@ Pour un essai, n'importe quel dossier de l'ordinateur convient : une ligne jaune
 
 ### 2. Copier `HorizonClub.exe` sur le bureau de chaque poste
 
-Il est à la racine du dossier du club, et il porte en lui l'adresse de ce dossier : copié sur un poste, il trouve le club tout seul. Un élève l'ouvre : son nom vient de sa session Windows, il n'a aucun compte à créer, et il joue.
+Il est à la racine du dossier du club, et il porte en lui l'adresse de ce dossier : copié sur un poste, il trouve le club tout seul.
 
-Pour que les élèves rejoignent les serveurs hébergés depuis la page Serveurs, le pare-feu de chaque poste doit les laisser passer. Sur chaque poste, avec les droits d'administrateur :
+Sur chaque poste, l'ouvrir une fois avec un compte administrateur. Il demande s'il doit régler le poste, puis Windows demande une confirmation ; il règle alors le pare-feu pour les serveurs hébergés depuis la page Serveurs, et se pose sur le bureau de tous les comptes du poste. Une seule fois par poste. Avec un compte élève, rien n'est demandé.
 
-```
-powershell -ExecutionPolicy Bypass -File setup-pc.ps1 -Target "\\SERVEUR\Horizon\HorizonClub.exe"
-```
-
-Le script est dans le dépôt : [tools/school/setup-pc.ps1](tools/school/setup-pc.ps1). Il ne sera plus nécessaire à partir de la version 0.5.1 : `HorizonClub.exe` réglera lui-même le pare-feu à sa première ouverture par un compte administrateur.
+Un élève l'ouvre : son nom vient de sa session Windows, il n'a aucun compte à créer, et il joue. Sur un poste où personne ne l'a encore ouvert avec un compte administrateur, le jeu marche ; seuls les serveurs hébergés depuis ce poste ne sont pas joignables par les autres élèves.
 
 ### Mettre à jour
 

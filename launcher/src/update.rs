@@ -219,8 +219,9 @@ pub fn sums(release: &Release, beside: &Path) -> Result<Vec<u8>, String> {
 /// `app\current.txt` naming it, the bootstrap at the root, and the supervisor's tool in
 /// `admin\`, each checked against the release's list of hashes. The files in `beside` (a folder
 /// holding the release's own files, as its download gives them) are used when they are there and
-/// are the release's; what is missing is downloaded. `said` hears each step. `root` is written
-/// as given: it is what the students' PCs see.
+/// are the release's; so is what is already in place when it is the release's, as an install of
+/// the same release leaves it; what is missing is downloaded. `said` hears each step. `root` is
+/// written as given: it is what the students' PCs see.
 pub fn setup(
     root: &Path,
     release: &Release,
@@ -231,18 +232,39 @@ pub fn setup(
     let mut files = Vec::new();
     for place in [Place::Launcher, Place::Bootstrap, Place::Admin] {
         let name = place.name();
-        let mine = std::fs::read(beside.join(name))
-            .ok()
-            .filter(|bytes| is_release_file(place, bytes, &sums));
-        let bytes = match mine {
-            Some(bytes) => {
+        let target = match place {
+            Place::Bootstrap => root.join(BOOTSTRAP),
+            Place::Admin => root.join("admin").join(ADMIN),
+            Place::Launcher => folder_of(root, &release.version)?.join(LAUNCHER),
+        };
+        let the_release = {
+            let sums = &sums;
+            |file: std::io::Result<Vec<u8>>| {
+                file.ok()
+                    .filter(|bytes| is_release_file(place, bytes, sums))
+            }
+        };
+        let from_beside = the_release(std::fs::read(beside.join(name)));
+        let in_place = the_release(std::fs::read(&target));
+        let bytes = match (from_beside, in_place) {
+            (Some(bytes), _) => {
                 said(
                     Step::Taking,
                     crate::i18n::trf("{name}: the file beside the installer.", &[("name", name)]),
                 );
                 bytes
             }
-            None => {
+            (None, Some(bytes)) => {
+                said(
+                    Step::Taking,
+                    crate::i18n::trf(
+                        "{name}: already in place, and the release's.",
+                        &[("name", name)],
+                    ),
+                );
+                bytes
+            }
+            (None, None) => {
                 said(
                     Step::Taking,
                     crate::i18n::trf("{name}: downloading…", &[("name", name)]),
@@ -254,11 +276,6 @@ pub fn setup(
                 );
                 bytes
             }
-        };
-        let target = match place {
-            Place::Bootstrap => root.join(BOOTSTRAP),
-            Place::Admin => root.join("admin").join(ADMIN),
-            Place::Launcher => folder_of(root, &release.version)?.join(LAUNCHER),
         };
         put(&target, &bytes)?;
         said(

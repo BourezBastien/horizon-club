@@ -282,11 +282,13 @@ fn install_into(
     }
     // The next installer on this computer knows the game may be here.
     club::remember(folder);
-    // The last word: a band across the window, green when all is in place.
+    // The last word: a band across the window, green when all is in place, then what is left to
+    // do on each PC: the root program there sets the PC up when an administrator opens it.
     let (how, mut band) = game.band(&release.version);
     band.push(
         trf(
-            "On each PC of the room, copy this file onto the desktop: {file}.",
+            "On each PC of the room, copy this file onto the desktop and open it once with your \
+             administrator account: {file}.",
             &[("file", &root_program.display().to_string())],
         )
         .to_string(),
