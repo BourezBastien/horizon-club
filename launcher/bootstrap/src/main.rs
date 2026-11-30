@@ -157,7 +157,10 @@ fn units_in(slot: &[u8]) -> Option<Vec<u16>> {
 /// common desktop is up to date when it carries the address of the one just opened. Files that
 /// carry none are never of a same club.
 fn same_club(this: &[u8], that: &[u8]) -> bool {
-    carried(this) == carried(that)
+    match (carried(this), carried(that)) {
+        (Some(one), Some(other)) => one == other,
+        _ => false,
+    }
 }
 
 /// The place of a program's file, when it carries a club folder's address.

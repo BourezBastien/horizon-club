@@ -237,15 +237,12 @@ pub fn setup(
             Place::Admin => root.join("admin").join(ADMIN),
             Place::Launcher => folder_of(root, &release.version)?.join(LAUNCHER),
         };
-        let the_release = {
-            let sums = &sums;
-            |file: std::io::Result<Vec<u8>>| {
-                file.ok()
-                    .filter(|bytes| is_release_file(place, bytes, sums))
-            }
-        };
-        let from_beside = the_release(std::fs::read(beside.join(name)));
-        let in_place = the_release(std::fs::read(&target));
+        let from_beside = std::fs::read(beside.join(name))
+            .ok()
+            .filter(|bytes| is_release_file(place, bytes, &sums));
+        let in_place = std::fs::read(&target)
+            .ok()
+            .filter(|bytes| is_release_file(place, bytes, &sums));
         let bytes = match (from_beside, in_place) {
             (Some(bytes), _) => {
                 said(
