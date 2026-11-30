@@ -28,6 +28,9 @@ pub const SUMS: &str = "SHA256SUMS.txt";
 pub const BOOTSTRAP: &str = "HorizonClub.exe";
 /// The supervisor's tool, in the share's `admin\`.
 pub const ADMIN: &str = "club-admin.exe";
+/// The game's build in a release, since 0.5.0: a zip whose one folder is the build
+/// (`core\<tag>\`), with what the preparer reads beside the programs.
+pub const CORE: &str = "core.zip";
 /// The most a program of a release may weigh: the launcher is some 30 MB today.
 const MAX_PROGRAM: usize = 256 << 20;
 /// The most a release's description or list of hashes may weigh.
@@ -46,15 +49,18 @@ pub struct Release {
     pub bootstrap: Option<String>,
     /// Where GitHub hands the supervisor's tool over from, when the release has one.
     pub admin: Option<String>,
+    /// Where GitHub hands the game's build over from, when the release has one.
+    pub core: Option<String>,
 }
 
 impl Release {
-    /// Where GitHub hands `name` ([`LAUNCHER`], [`BOOTSTRAP`], [`ADMIN`]) over from.
+    /// Where GitHub hands `name` ([`LAUNCHER`], [`BOOTSTRAP`], [`ADMIN`], [`CORE`]) over from.
     pub fn file(&self, name: &str) -> Option<&str> {
         match name {
             LAUNCHER => Some(&self.launcher),
             BOOTSTRAP => self.bootstrap.as_deref(),
             ADMIN => self.admin.as_deref(),
+            CORE => self.core.as_deref(),
             _ => None,
         }
     }
@@ -182,6 +188,7 @@ fn release_of(json: &str) -> Result<Release, String> {
         sums: file(SUMS)?,
         bootstrap: there(BOOTSTRAP).then(|| file(BOOTSTRAP)).transpose()?,
         admin: there(ADMIN).then(|| file(ADMIN)).transpose()?,
+        core: there(CORE).then(|| file(CORE)).transpose()?,
     })
 }
 
@@ -196,6 +203,18 @@ pub enum Step {
     Placed,
 }
 
+/// The release's list of hashes: the file beside the installer when it is there, else
+/// downloaded from the release.
+pub fn sums(release: &Release, beside: &Path) -> Result<Vec<u8>, String> {
+    if let Ok(sums) = std::fs::read(beside.join(SUMS)) {
+        if !sums.is_empty() {
+            return Ok(sums);
+        }
+    }
+    let engine = downloader()?;
+    downloads::run(engine.fetch(&release.sums, &AtomicBool::new(false), MAX_DOCUMENT))
+}
+
 /// Installs a release into `root` from the start: the launcher in `app\<version>\` with
 /// `app\current.txt` naming it, the bootstrap at the root, and the supervisor's tool in
 /// `admin\`, each checked against the release's list of hashes. The files in `beside` (a folder
@@ -208,18 +227,13 @@ pub fn setup(
     beside: &Path,
     said: &mut dyn FnMut(Step, String),
 ) -> Result<Installed, String> {
-    let engine = downloader()?;
-    let cancel = AtomicBool::new(false);
-    let sums = match std::fs::read(beside.join(SUMS)) {
-        Ok(sums) if !sums.is_empty() => sums,
-        _ => downloads::run(engine.fetch(&release.sums, &cancel, MAX_DOCUMENT))?,
-    };
+    let sums = sums(release, beside)?;
     let mut files = Vec::new();
     for place in [Place::Launcher, Place::Bootstrap, Place::Admin] {
         let name = place.name();
         let mine = std::fs::read(beside.join(name))
             .ok()
-            .filter(|bytes| verify_named(bytes, &sums, name).is_ok());
+            .filter(|bytes| is_release_file(place, bytes, &sums));
         let bytes = match mine {
             Some(bytes) => {
                 said(
@@ -294,13 +308,23 @@ pub fn install(root: &Path, release: &Release) -> Result<(), String> {
     point_at(root, &release.version)
 }
 
-/// A file of the release, downloaded and checked against the release's `sums`: `name` is its
+/// A program of the release, downloaded and checked against the release's `sums`: `name` is its
 /// name in the release ([`LAUNCHER`], [`BOOTSTRAP`], [`ADMIN`]).
 pub fn fetch(release: &Release, name: &str, sums: &[u8]) -> Result<Vec<u8>, String> {
+    let bytes = fetch_file(release, name, sums)?;
+    if !bytes.starts_with(b"MZ") {
+        return Err(crate::i18n::tr("The downloaded file is not a program.").to_string());
+    }
+    Ok(bytes)
+}
+
+/// Any file of the release ([`fetch`] without the program's mark: the game's build, [`CORE`]),
+/// downloaded whole and checked against the release's `sums`.
+pub fn fetch_file(release: &Release, name: &str, sums: &[u8]) -> Result<Vec<u8>, String> {
     let url = release.file(name).ok_or_else(|| missing(name))?;
     let engine = downloader()?;
     let bytes = downloads::run(engine.fetch(url, &AtomicBool::new(false), MAX_PROGRAM))?;
-    verify_named(&bytes, sums, name)?;
+    verify_file(&bytes, sums, name)?;
     Ok(bytes)
 }
 
@@ -395,7 +419,7 @@ fn point_at(root: &Path, version: &str) -> Result<(), String> {
 /// The SHA-256 a release's list gives for `file`. A line is `<hash>  <name>` as `sha256sum`
 /// writes it in text mode, or `<hash> *<name>` in binary mode, its default on Windows; the line
 /// ends are Windows' or another's.
-fn listed_hash(sums: &[u8], file: &str) -> Option<String> {
+pub fn listed_hash(sums: &[u8], file: &str) -> Option<String> {
     String::from_utf8_lossy(sums)
         .lines()
         .filter_map(|line| line.trim().split_once(char::is_whitespace))
@@ -410,12 +434,29 @@ fn verify(file: &[u8], sums: &[u8]) -> Result<(), String> {
     verify_named(file, sums, LAUNCHER)
 }
 
-/// Whether `file` is the release's `name`: a Windows program, with the SHA-256 its line of the
-/// `sums` gives.
+/// Whether `file` is the release's program `name`: a Windows program with the SHA-256 its line of
+/// the `sums` gives.
 pub fn verify_named(file: &[u8], sums: &[u8], name: &str) -> Result<(), String> {
     if !file.starts_with(b"MZ") {
         return Err(crate::i18n::tr("The downloaded file is not a program.").to_string());
     }
+    verify_file(file, sums, name)
+}
+
+/// Whether `bytes` are the release's file of `place`: what its list of hashes names; for the root
+/// program, that file with a club folder's address written in the place it carries, as an
+/// install leaves it beside the installer when the installer stays in the club's folder.
+fn is_release_file(place: Place, bytes: &[u8], sums: &[u8]) -> bool {
+    if verify_named(bytes, sums, place.name()).is_ok() {
+        return true;
+    }
+    place == Place::Bootstrap
+        && crate::address::reset(bytes)
+            .is_some_and(|pristine| verify_file(&pristine, sums, place.name()).is_ok())
+}
+
+/// Whether `file` has the SHA-256 the release's `sums` gives for `name`, whatever it is.
+pub fn verify_file(file: &[u8], sums: &[u8], name: &str) -> Result<(), String> {
     let expected = listed_hash(sums, name);
     let hash = format!("{:x}", Sha256::digest(file));
     match expected {

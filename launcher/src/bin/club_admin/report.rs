@@ -45,6 +45,9 @@ pub struct Facts {
     pub launcher_there: bool,
     /// The bootstrap (`HorizonClub.exe`) is at the club's root.
     pub bootstrap: bool,
+    /// That root program's file carries the address of this club folder: a copy of it, taken
+    /// onto a PC's desktop, finds the club from there (since 0.5.0).
+    pub root_address: bool,
 }
 
 /// One line of the report: what it says, and whether what it says keeps a student from playing.
@@ -136,8 +139,8 @@ pub fn verdicts(facts: &Facts) -> Vec<Finding> {
         None => {
             out.push(Finding::blocking(
                 tr(
-                    "No game build is in core\\. Put one there: club-admin install-core --from \
-                 <folder> [--tag <tag>], then club-admin prepare",
+                    "No game build is in core\\: the game is missing. Open HorizonClubSetup.exe \
+                     in this folder: it puts the game in place and prepares it.",
                 )
                 .into(),
             ));
@@ -196,15 +199,30 @@ pub fn verdicts(facts: &Facts) -> Vec<Finding> {
         )
         .into())),
     }
-    if facts.bootstrap {
-        out.push(Finding::ok(
-            tr("The bootstrap (HorizonClub.exe) is at the club's root.").into(),
-        ));
-    } else {
+    if !facts.bootstrap {
         out.push(Finding::blocking(
             tr(
                 "The bootstrap (HorizonClub.exe) is missing at the club's root. Run: club-admin \
-             publish --launcher <exe> --version <X> --bootstrap <exe>",
+                 publish --launcher <exe> --version <X> --bootstrap <exe>",
+            )
+            .into(),
+        ));
+        return out;
+    }
+    if facts.root_address {
+        out.push(Finding::ok(
+            tr(
+                "The root program (HorizonClub.exe) is there and carries this folder's address: a \
+               copy of it on a PC's desktop finds the club.",
+            )
+            .into(),
+        ));
+    } else {
+        out.push(Finding::ok(
+            tr(
+                "The root program (HorizonClub.exe) is there, but carries no address of this \
+               folder: a copy of it on a PC would not find the club. Open HorizonClubSetup.exe \
+               again in the folder, or run: club-admin install --root <folder>",
             )
             .into(),
         ));
@@ -240,7 +258,28 @@ mod tests {
             current: Some("1".into()),
             launcher_there: true,
             bootstrap: true,
+            root_address: true,
         }
+    }
+
+    /// A root program that carries no address of this folder lets students play from the share,
+    /// and says what makes the copies on the PCs find the club.
+    #[test]
+    fn a_root_program_without_the_folder_s_address_is_said_without_blocking_anyone() {
+        let mut plain = facts();
+        plain.root_address = false;
+        let finds = verdicts(&plain);
+        assert!(!any_blocks(&finds), "{finds:?}");
+        assert!(finds
+            .iter()
+            .any(|f| f.said.contains("HorizonClubSetup.exe")
+                && f.said.contains("club-admin install")));
+        assert!(!finds
+            .iter()
+            .any(|f| f.said.contains("carries this folder's address")));
+        assert!(verdicts(&facts())
+            .iter()
+            .any(|f| f.said.contains("carries this folder's address")));
     }
 
     /// A share with everything in place says so and blocks nothing.
@@ -254,8 +293,8 @@ mod tests {
         );
     }
 
-    /// Each thing that keeps a student from playing says what to run; each of these alone is
-    /// enough for the exit code.
+    /// Each thing that keeps a student from playing says what to run, the installer or the tool;
+    /// each of these alone is enough for the exit code.
     #[test]
     fn everything_that_stops_a_student_says_what_to_run() {
         for broken in [
@@ -305,10 +344,11 @@ mod tests {
             let finds = verdicts(&broken);
             assert!(any_blocks(&finds), "{}", broken.active.unwrap_or_default());
             assert!(
-                finds
-                    .iter()
-                    .filter(|f| f.blocks)
-                    .all(|f| f.said.contains("club-admin") || f.said.contains("Fix the file")),
+                finds.iter().filter(|f| f.blocks).all(|f| {
+                    f.said.contains("club-admin")
+                        || f.said.contains("HorizonClubSetup.exe")
+                        || f.said.contains("Fix the file")
+                }),
                 "{:?}",
                 finds.iter().filter(|f| f.blocks).collect::<Vec<_>>()
             );

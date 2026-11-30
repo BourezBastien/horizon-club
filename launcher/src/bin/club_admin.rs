@@ -16,17 +16,21 @@
 mod out;
 #[path = "club_admin/edits.rs"]
 mod edits;
+#[path = "club_admin/game.rs"]
+mod game;
 #[path = "club_admin/installer.rs"]
 mod installer;
 #[path = "club_admin/managed.rs"]
 mod managed;
 #[path = "club_admin/report.rs"]
 mod report;
+#[path = "club_admin/share.rs"]
+mod share;
 
 use clap::{Parser, Subcommand};
 use horizon_launcher::backend;
 use horizon_launcher::i18n::{self, tr, trf};
-use horizon_launcher::{club, config, downloads, mojang, sources, update};
+use horizon_launcher::{address, club, config, downloads, mojang, sources, update};
 use out::{Banner, Level};
 use report::Finding;
 use std::fs;
@@ -355,6 +359,8 @@ fn run(
                     "{}",
                     tr("Copied the bootstrap to the club's root.")
                 );
+                // With the club folder's address in it, as the installer writes it.
+                address::write_into(&to, root)?;
             }
             Ok(0)
         }
@@ -395,12 +401,22 @@ fn run(
 /// was written in (it names that folder), so it is never carried into another one.
 const DATA_FILE: &str = horizon_platform::prepared_files::FILE_NAME;
 
-/// Puts a built game folder into `core\<tag>\`: `tag`, else the folder's own name. Then the
-/// build's data file is written ([`data_file`]). A build whose game files are not prepared yet, as
-/// one just built is, is in place all the same: the command to run next is said, not failed.
-/// The tag the build was installed under.
+/// Puts a game build into `core\<tag>\`: `from` is a built folder (`tag`, else the folder's own
+/// name) or the release's archive of one (`core.zip`, since 0.5.0, whose folder is the tag). Then
+/// the build's data file is written ([`data_file`]). A build whose game files are not prepared
+/// yet, as one just built is, is in place all the same: the command to run next is said, not
+/// failed. The tag the build was installed under.
 pub(crate) fn install_core(from: &Path, tag: Option<String>) -> Result<String, String> {
-    let tag = install_build(&club::versions_dir(), from, tag)?;
+    let core = club::versions_dir();
+    let tag = if from
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"))
+    {
+        let archive = fs::read(from).map_err(|e| format!("{}: {e}", from.display()))?;
+        game::unpack(&archive, &core)?
+    } else {
+        install_build(&core, from, tag)?
+    };
     if backend::check_prepared(&tag) {
         data_file(&tag)?;
     } else {
@@ -428,14 +444,7 @@ pub(crate) fn install_build(
         .or_else(|| from.file_name().map(|n| n.to_string_lossy().into_owned()))
         .ok_or_else(|| tr("The folder to install from has no name.").to_string())?;
     // The tag is a folder's name, as the launcher reads the builds of core\: it cannot leave it.
-    let plain = !tag.is_empty()
-        && tag.len() <= 64
-        && tag
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-        && tag != "."
-        && tag != "..";
-    if !plain {
+    if !game::plain(&tag) {
         return Err(trf(
             "\"{tag}\" is not a build's name: letters, digits, dots, dashes and underscores.",
             &[("tag", &tag)],
@@ -590,9 +599,31 @@ fn check(root: &Path, config: Result<&config::Config, &config::Error>) -> Result
         managed_expected: managed::text(config, &resolve_names),
         current,
         launcher_there,
-        bootstrap: root.join("HorizonClub.exe").is_file(),
+        bootstrap: root.join(update::BOOTSTRAP).is_file(),
+        root_address: carries_this_folder(root),
     };
     print_verdicts(&facts)
+}
+
+/// Whether the root program's file carries the address of this very club folder: as the path
+/// names it, or as every PC does when it is a mapped drive's letter.
+fn carries_this_folder(root: &Path) -> bool {
+    let carried = fs::read(root.join(update::BOOTSTRAP))
+        .ok()
+        .and_then(|program| address::carried(&program));
+    let spelled = |path: &Path| {
+        path.as_os_str()
+            .to_string_lossy()
+            .trim_end_matches(['\\', '/'])
+            .to_lowercase()
+    };
+    [root.to_path_buf(), share::every_pc(root)]
+        .iter()
+        .any(|path| {
+            carried
+                .as_deref()
+                .is_some_and(|carried| spelled(Path::new(carried)) == spelled(path))
+        })
 }
 
 impl report::Facts {
@@ -608,6 +639,7 @@ impl report::Facts {
             current: None,
             launcher_there: false,
             bootstrap: false,
+            root_address: false,
         }
     }
 }

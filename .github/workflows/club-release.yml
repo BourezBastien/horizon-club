@@ -6,12 +6,13 @@ name: club release
 #   HorizonClub.exe           the bootstrap, which goes to the share's root
 #   club-admin.exe            the supervisor's tool, which goes to admin\
 #   HorizonClubSetup.exe      the same tool under the installer's name: opened, it installs
+#   core.zip                  the game's build (since 0.5.0): the installer unpacks it into core\
 #   SHA256SUMS.txt            the SHA-256 of each: a launcher installs an update only when it matches
 #
 # The tag is `v` and the launcher's version (launcher/Cargo.toml): the launchers on a club's share
 # compare theirs with it (launcher/src/update.rs), so a tag of another shape is refused here.
-# Nothing is downloaded from Mojang, and nothing of the game is built here (club-core.yml does
-# that): the game's files are prepared on the supervisor's computer.
+# Nothing is downloaded from Mojang: the game's files are prepared on the supervisor's computer,
+# by the installer.
 on:
   push:
     tags: ['v*']
@@ -31,8 +32,89 @@ env:
   RUSTFLAGS: -C target-feature=+crt-static
 
 jobs:
+  game:
+    name: the game for Windows x64
+    runs-on: windows-latest
+    # The same build as club-core.yml, whose steps this job keeps in step with: change both.
+    # Horizon's own Windows release build takes 35 to 80 minutes on a hosted runner.
+    timeout-minutes: 150
+    env:
+      BIN: target/release
+      # What the game says of itself (--version, its crash reports).
+      HORIZON_VERSION: club-${{ github.run_number }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: rust
+        run: echo "version=$(cat tools/ci/rust-version)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable, 2026-11
+        with:
+          toolchain: ${{ steps.rust.outputs.version }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: club-core-windows
+      - name: Build the game, without Horizon's extras and with the club's rule
+        run: >
+          cargo build --release --locked -p horizon-game --bin horizon-client
+          --no-default-features --features audio,controllers,managed
+      - name: Build the preparer, the server and its supervisor
+        run: cargo build --release --locked -p horizon-prepare --bin horizon-prepare -p horizon-server --bin horizon-server
+      - name: Every program the build folder takes was built
+        run: |
+          for binary in horizon-client horizon-prepare horizon-server; do
+            test -f "$BIN/$binary.exe" || { echo "::error::$BIN/$binary.exe is missing"; exit 1; }
+          done
+      - name: The build folder
+        # The build's name says which run and which commit made it: the installer unpacks it under
+        # core\ by that name, and the club's [versions] active can name it.
+        run: |
+          tag="club-${GITHUB_RUN_NUMBER}-${GITHUB_SHA::7}"
+          out="dist/core/$tag"
+          mkdir -p "$out"
+          cp "$BIN/horizon-client.exe" "$BIN/horizon-prepare.exe" "$BIN/horizon-server.exe" "$out/"
+          cp research-lock.json LICENSE "$out/"
+          cp -R LICENSES "$out/"
+          # DirectX 12 compiles its shaders with DXC on integrated GPUs, those of the club's small
+          # computers (gfx/dx12_compiler.rs): the DLL and its licences, pinned and checksummed.
+          python tools/ci/fetch_dxc.py "$out"
+          # What the preparer reads beside its programs when the installer prepares the game's
+          # files on the supervisor's computer (club-admin prepare): the Java sources of the
+          # exporters it compiles against Minecraft, and the preparer's own sources and tools, as
+          # a release folder of Horizon's carries them (xtask's ARCHIVED). Without them a build
+          # just built cannot be prepared.
+          git archive --format=tar HEAD tools mods/horizon/src/test/java crates/horizon-prepare | tar -x -C "$out"
+          test -f "$out/mods/horizon/src/test/java/dev/horizonlab/parity/PrepareWorker.java" || { echo "::error::the build folder lacks the preparer's sources"; exit 1; }
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - name: The game's archive
+        # One folder in it, the build's: the installer (launcher/src/bin/club_admin/game.rs)
+        # unpacks an archive of that shape under core\, and refuses any other.
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $source = Join-Path $PWD "dist/core"
+          $archive = Join-Path $PWD "out/core.zip"
+          New-Item -ItemType Directory -Force (Split-Path $archive) | Out-Null
+          [System.IO.Compression.ZipFile]::CreateFromDirectory($source, $archive)
+          $zip = [System.IO.Compression.ZipFile]::OpenRead($archive)
+          try {
+            $tags = $zip.Entries | ForEach-Object { ($_.FullName.Replace('\', '/') -split '/')[0] } | Sort-Object -Unique
+            if (@($tags).Count -ne 1 -or "$tags" -notlike 'club-*') { throw "the archive holds other than the build's folder: $tags" }
+            "the archive: $($zip.Entries.Count) entries under $tags, $([int]((Get-Item $archive).Length / 1MB)) MB"
+          } finally { $zip.Dispose() }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: club-core-zip
+          path: out/core.zip
+          # Only to hand the archive to the release of this run.
+          retention-days: 1
+
   release:
     name: the programs for Windows x64
+    needs: game
     runs-on: windows-latest
     timeout-minutes: 90
     defaults:
@@ -64,6 +146,11 @@ jobs:
         run: |
           cargo build --release --locked --manifest-path launcher/Cargo.toml --bin HorizonClubLauncher --bin club-admin
           (cd launcher/bootstrap && cargo build --release --locked)
+      - name: The game's archive the game job built
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: club-core-zip
+          path: out
       - name: The release's files and their SHA-256
         run: |
           mkdir -p out
@@ -72,9 +159,10 @@ jobs:
           # The installer is the supervisor's tool under another name (it installs when it is
           # opened with nothing on its command line under that name).
           cp launcher/target/release/club-admin.exe out/HorizonClubSetup.exe
+          test -f out/core.zip || { echo "::error::out/core.zip is missing: the game job built no archive"; exit 1; }
           # `--text`: `<hash>  <name>` on every system. Binary mode (Git for Windows' default)
           # writes `<hash> *<name>`, which a launcher before 0.3.3 does not read.
-          (cd out && sha256sum --text HorizonClubLauncher.exe HorizonClub.exe club-admin.exe HorizonClubSetup.exe > SHA256SUMS.txt)
+          (cd out && sha256sum --text HorizonClubLauncher.exe HorizonClub.exe club-admin.exe HorizonClubSetup.exe core.zip > SHA256SUMS.txt)
       - name: The release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -94,5 +182,5 @@ jobs:
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$version" --generate-notes
             release=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json databaseId --jq .databaseId)
           fi
-          gh release upload "$TAG" out/HorizonClubLauncher.exe out/HorizonClub.exe out/club-admin.exe out/HorizonClubSetup.exe out/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$TAG" out/HorizonClubLauncher.exe out/HorizonClub.exe out/club-admin.exe out/HorizonClubSetup.exe out/core.zip out/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --clobber
           gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$release" -F make_latest="$make_latest" --silent

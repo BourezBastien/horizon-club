@@ -121,6 +121,7 @@ fn an_update_lands_beside_the_old_one_and_points_the_share_at_it() {
         sums: format!("{base}/SHA256SUMS.txt"),
         bootstrap: None,
         admin: None,
+        core: None,
     };
     install(root.path(), &release).unwrap();
     server.join().unwrap();
@@ -163,6 +164,7 @@ fn a_file_that_is_not_the_releases_is_not_installed() {
         sums: format!("{base}/SHA256SUMS.txt"),
         bootstrap: None,
         admin: None,
+        core: None,
     };
     assert!(install(root.path(), &release).is_err());
     server.join().unwrap();
@@ -183,6 +185,7 @@ fn a_version_that_is_not_a_folder_name_is_refused_before_anything_is_downloaded(
             sums: "http://127.0.0.1:9/never".into(),
             bootstrap: None,
             admin: None,
+            core: None,
         };
         assert!(install(root.path(), &release).is_err(), "{version:?}");
     }
@@ -215,9 +218,9 @@ fn a_newer_release_is_found_and_an_older_one_is_not() {
 }
 
 /// A release since the installer exists has the bootstrap and the supervisor's tool too; one
-/// from before is still an update.
+/// since 0.5.0 has the game's build; one from before is still an update.
 #[test]
-fn a_release_names_its_bootstrap_and_tool_when_it_has_them() {
+fn a_release_names_its_bootstrap_tool_and_game_when_it_has_them() {
     // The description already holds the bootstrap; one from before the installer had no tool.
     let before = release_of(DESCRIPTION).unwrap();
     assert!(before
@@ -227,6 +230,8 @@ fn a_release_names_its_bootstrap_and_tool_when_it_has_them() {
         .ends_with("/HorizonClub.exe"));
     assert_eq!(before.admin, None);
     assert_eq!(before.file(ADMIN), None);
+    assert_eq!(before.core, None);
+    assert_eq!(before.file(CORE), None);
     let mut newer: serde_json::Value = serde_json::from_str(DESCRIPTION).unwrap();
     newer["assets"].as_array_mut().unwrap().push(serde_json::json!({
         "name": ADMIN,
@@ -243,6 +248,53 @@ fn a_release_names_its_bootstrap_and_tool_when_it_has_them() {
         .unwrap()
         .ends_with("/club-admin.exe"));
     assert_eq!(release.file("nothing.txt"), None);
+    newer["assets"].as_array_mut().unwrap().push(serde_json::json!({
+        "name": CORE,
+        "browser_download_url": format!("https://github.com/x/y/releases/download/v0.3.0/{CORE}")
+    }));
+    let release = release_of(&newer.to_string()).unwrap();
+    assert_eq!(release.file(CORE), release.core.as_deref());
+    assert!(release.core.as_deref().unwrap().ends_with("/core.zip"));
+}
+
+/// The game's build is an archive, not a program: it is checked by its hash alone, where a
+/// program's mark is asked of the programs.
+#[test]
+fn the_games_archive_is_checked_by_its_hash_and_never_asked_to_be_a_program() {
+    let archive = b"PK\x03\x04 the game's build".to_vec();
+    let other = b"PK\x03\x04 another archive".to_vec();
+    let sums = format!("{}  {CORE}\n", hex(&archive));
+    let (base, server) = serve(vec![("/core.zip", archive.clone())]);
+    let release = Release {
+        version: "0.5.0".into(),
+        launcher: "http://127.0.0.1:9/never".into(),
+        sums: format!("{base}/sums"),
+        bootstrap: None,
+        admin: None,
+        core: Some(format!("{base}/core.zip")),
+    };
+    assert_eq!(
+        fetch_file(&release, CORE, sums.as_bytes()).unwrap(),
+        archive
+    );
+    server.join().unwrap();
+    // Asked as a program, the same archive is refused.
+    let (base, server) = serve(vec![("/core.zip", archive.clone())]);
+    let release = Release {
+        core: Some(format!("{base}/core.zip")),
+        ..release
+    };
+    assert!(fetch(&release, CORE, sums.as_bytes()).is_err());
+    server.join().unwrap();
+    // Another archive's bytes under the same name: refused by the hash.
+    assert!(verify_file(&other, sums.as_bytes(), CORE).is_err());
+    assert!(verify_file(&archive, sums.as_bytes(), ADMIN).is_err());
+    // A release from before 0.5.0 has no game to fetch.
+    let before = Release {
+        core: None,
+        ..release
+    };
+    assert!(fetch_file(&before, CORE, sums.as_bytes()).is_err());
 }
 
 /// The first install of a share: a file the supervisor has beside the installer is used when it
@@ -274,6 +326,7 @@ fn a_share_is_installed_from_the_files_beside_the_installer_then_from_the_releas
         sums: format!("{base}/never"),
         bootstrap: Some(format!("{base}/HorizonClub.exe")),
         admin: Some(format!("{base}/club-admin.exe")),
+        core: None,
     };
     let mut heard = Vec::new();
     let installed = setup(root.path(), &release, beside.path(), &mut |step, line| {
@@ -328,4 +381,69 @@ fn a_share_is_installed_from_the_files_beside_the_installer_then_from_the_releas
     };
     let again = setup(root.path(), &offline, beside.path(), &mut |_, _| ()).unwrap();
     assert_eq!(again, installed);
+}
+
+/// Opened again in the folder it installed, the installer finds the root program beside it with
+/// a club folder's address written in: that is still the release's file. Nothing is asked of the
+/// network, and the address stays.
+#[test]
+fn a_root_program_with_an_address_written_in_is_still_the_release_s() {
+    let root = tempfile::tempdir().unwrap();
+    let beside = tempfile::tempdir().unwrap();
+    // A root program as the bootstrap's bytes are laid out: the mark on its own, then the place.
+    let mut bootstrap = b"MZ the bootstrap, with the place in it. ".to_vec();
+    bootstrap.extend_from_slice(&crate::address::MARK);
+    bootstrap.extend_from_slice(&crate::address::MARK);
+    bootstrap.extend(std::iter::repeat_n(
+        0xFF,
+        crate::address::LENGTH - crate::address::MARK.len(),
+    ));
+    bootstrap.extend_from_slice(b" And the rest.");
+    let launcher = b"MZ the launcher".to_vec();
+    let admin = b"MZ the tool".to_vec();
+    let sums = format!(
+        "{}  {LAUNCHER}\n{}  {BOOTSTRAP}\n{}  {ADMIN}\n",
+        hex(&launcher),
+        hex(&bootstrap),
+        hex(&admin)
+    );
+    let files = [
+        (LAUNCHER, &launcher),
+        (BOOTSTRAP, &bootstrap),
+        (ADMIN, &admin),
+    ];
+    for (name, bytes) in files {
+        std::fs::write(beside.path().join(name), bytes).unwrap();
+    }
+    std::fs::write(beside.path().join(SUMS), &sums).unwrap();
+    // A release whose addresses lead nowhere: nothing may be downloaded.
+    let release = Release {
+        version: "0.5.0".into(),
+        launcher: String::new(),
+        sums: String::new(),
+        bootstrap: None,
+        admin: None,
+        core: None,
+    };
+    setup(root.path(), &release, beside.path(), &mut |_, _| ()).unwrap();
+    let program = root.path().join(BOOTSTRAP);
+    crate::address::write_into(&program, Path::new(r"\\serveur\Horizon")).unwrap();
+    // The installer stays in the club's folder, with the release's files beside it; its root
+    // program is the one that was installed, address and all.
+    for (name, bytes) in [&files[0], &files[2]] {
+        std::fs::write(root.path().join(name), bytes).unwrap();
+    }
+    std::fs::write(root.path().join(SUMS), &sums).unwrap();
+    setup(root.path(), &release, root.path(), &mut |_, _| ()).unwrap();
+    let read = std::fs::read(&program).unwrap();
+    assert_eq!(
+        crate::address::carried(&read).as_deref(),
+        Some(Path::new(r"\\serveur\Horizon")),
+        "left as it was: its address is still read"
+    );
+    // A root program that differs otherwise is not the release's.
+    let mut other = bootstrap.clone();
+    other[2] = b'X';
+    assert!(!is_release_file(Place::Bootstrap, &other, sums.as_bytes()));
+    assert!(is_release_file(Place::Bootstrap, &read, sums.as_bytes()));
 }

@@ -1,19 +1,26 @@
 //! `club-admin install`: the installer (docs/school-edition/README.md, « Déployer »).
 //!
-//! Horizon Club lives once, in a folder: the club's share, where every PC's shortcut leads, or a
+//! Horizon Club lives once, in a folder: the club's share, where every PC of the room goes, or a
 //! folder of a computer for a try. The installer is one file, opened where that folder is to be
-//! (or already is), and it asks nothing:
+//! (or already is). It asks nothing, and leaves nothing to do:
 //!
-//! - it installs into its own folder (`--root` names another, for a script);
+//! - it installs into its own folder (`--root` names another, for a script), by the name every
+//!   PC reaches it by ([`share::every_pc`]);
 //! - the release's programs are taken beside it when they are there and are the release's, and
 //!   downloaded from GitHub otherwise, each checked by its hash: the file alone is enough;
-//! - the release holds no file of Minecraft's, so the game is looked for without asking: in
-//!   `core\` of the folder already, else in the club folders opened on this computer
-//!   ([`club::known`]). None found, one line says what to do, and opening it again is enough.
+//! - the game comes with the release (`core.zip`): unpacked into `core\`, and its files are
+//!   taken from Mojang and prepared ([`prepare`]). Opened again in a folder that holds that
+//!   release's game, it keeps it and downloads nothing; a newer release brings its own, which
+//!   the club then plays. `--game` names a build, for a script;
+//! - the root program is given the folder's address ([`address`]): the copy of it a PC's desktop
+//!   holds finds the club from there;
+//! - on a share, students are given the rights they need ([`share::let_students_in`]).
 //!
 //! A failure is said, and the window stays until Enter when nobody asked otherwise: it opens by
 //! a double-click, and would close by itself before its last line is read.
 use super::*;
+use game::{build_in, build_within};
+use std::process::{Command, Stdio};
 
 /// `club-admin install`: the exit code.
 pub(super) fn run(given: Option<&Path>, game: Option<PathBuf>, yes: bool) -> i32 {
@@ -45,8 +52,9 @@ fn install(given: Option<&Path>, game: Option<PathBuf>, yes: bool) -> Result<i32
         .ok()
         .and_then(|exe| exe.parent().map(Path::to_path_buf))
         .unwrap_or_default();
-    // The folder the program is in is the folder it installs into.
-    let folder = folder_of(given, &beside);
+    // The folder the program is in is the folder it installs into, by the name every PC
+    // reaches it by.
+    let folder = share::every_pc(&folder_of(given, &beside));
     say!(
         Level::Title,
         "{}",
@@ -78,34 +86,48 @@ fn folder_of(given: Option<&Path>, beside: &Path) -> PathBuf {
     }
 }
 
-/// The game's program, as a build folder holds it.
-fn program() -> &'static str {
-    club::client_program_name()
-}
-
 /// What became of the game.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Game {
-    /// In `core\`, with a data file of its own: students can play.
-    There,
-    /// In `core\`, but its game files are not prepared.
-    ToPrepare,
+    /// In `core\`, under that tag: ready, with a data file of its own.
+    There(String),
     /// In `core\` and prepared, but its data file would not be written: the game reads its files
     /// one by one, and starts in minutes.
-    Unwritten,
+    Unwritten(String),
+    /// In `core\`, but its game files could not be prepared: why.
+    Unprepared(String),
     /// Not put in place.
     Later,
 }
 
 impl Game {
-    /// The band that ends the install: how it went, and its first line.
-    fn band(&self, version: &str) -> (out::Banner, String) {
+    /// How the install ended, and the first lines of the band that says it. The root program's
+    /// line comes after ([`install_into`]).
+    fn band(&self, version: &str) -> (out::Banner, Vec<String>) {
         let version = [("version", version)];
-        match self {
-            Game::There => (
+        let (how, head) = match self {
+            Game::There(_) => (
                 out::Banner::Good,
                 trf(
                     "Horizon Club {version} is installed, with no error.",
+                    &version,
+                )
+                .to_string(),
+            ),
+            Game::Unwritten(_) => (
+                out::Banner::Attention,
+                trf(
+                    "Horizon Club {version} is installed, but its data file could not be \
+                     written: the game will take minutes to start.",
+                    &version,
+                )
+                .to_string(),
+            ),
+            Game::Unprepared(_) => (
+                out::Banner::Attention,
+                trf(
+                    "Horizon Club {version} is installed, but the game's files could not be \
+                     prepared.",
                     &version,
                 )
                 .to_string(),
@@ -118,51 +140,37 @@ impl Game {
                 )
                 .to_string(),
             ),
-            Game::ToPrepare => (
-                out::Banner::Attention,
-                trf(
-                    "Horizon Club {version} is installed, but its game files are not prepared.",
-                    &version,
-                )
-                .to_string(),
-            ),
-            Game::Unwritten => (
-                out::Banner::Attention,
-                trf(
-                    "Horizon Club {version} is installed, but its data file could not be \
-                     written: the game will take minutes to start.",
-                    &version,
+        };
+        let mut lines = vec![head];
+        match self {
+            Game::There(_) | Game::Unwritten(_) => (),
+            Game::Unprepared(_) => lines
+                .push(tr("Open this program again: it goes on from where it stopped.").to_string()),
+            Game::Later => lines.push(
+                tr(
+                    "The release this program comes from carries no game. Open the installer of \
+                   the latest release in this folder.",
                 )
                 .to_string(),
             ),
         }
+        (how, lines)
     }
 }
 
-/// Where the game to put in place was found ([`find_game`]).
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Found {
-    /// Already in `core\` of the folder, under that tag.
-    There(String),
-    /// In another folder of this computer, to copy under that tag.
-    From { from: PathBuf, tag: String },
-    /// Nowhere.
-    None,
-}
-
 /// Installs Horizon Club into `folder`: the release's programs ([`update::setup`]), the folders a
-/// club folder holds, `club.toml` when there is none, `managed.txt`, then the game that
-/// [`find_game`] found.
+/// club folder holds, `club.toml` when there is none, `managed.txt`, the game ([`put_game`]),
+/// the root program's address, and the students' rights on a share.
 fn install_into(
     folder: &Path,
     beside: &Path,
     game: Option<PathBuf>,
     yes: bool,
 ) -> Result<i32, String> {
-    // Everything the library writes now goes to that folder, spelled as it was given.
+    // Everything the library writes now goes to that folder, by the name every PC reaches it by.
     std::env::set_var("HORIZON_CLUB_ROOT", folder);
     let release = newest_release(beside)?;
-    let installed = update::setup(folder, &release, beside, &mut |step, line: String| {
+    update::setup(folder, &release, beside, &mut |step, line: String| {
         // On its way: an arrow. Checked, in place: a tick.
         out::line(
             match step {
@@ -172,6 +180,11 @@ fn install_into(
             &line,
         )
     })?;
+    // A program older than the release's tool steps aside: that tool knows what an install is.
+    // Once: the tool handed over to finishes the install itself, whatever it would say.
+    if update::is_newer(&release.version, backend::VERSION) && std::env::var_os(HANDED).is_none() {
+        return hand_over(folder, yes);
+    }
     for part in ["core", "online/people"] {
         fs::create_dir_all(folder.join(part))
             .map_err(|e| format!("{}: {e}", folder.join(part).display()))?;
@@ -180,10 +193,11 @@ fn install_into(
     if !file.exists() {
         write_atomic(&file, MODEL)?;
         say!(
-            Level::Warn,
+            Level::Info,
             "{}",
             trf(
-                "Wrote {file}: read it, and put the club's name and its server's address there.",
+                "Wrote {file}: the club's settings are there, its name and its servers. Nothing \
+                 in it has to change for students to play.",
                 &[("file", &file.display().to_string())],
             )
         );
@@ -208,175 +222,286 @@ fn install_into(
             ],
         )
     );
-    let game = put_game(&find_game(folder, game.as_deref(), &club::known()));
-    // The next installer on this computer knows the game may be here.
-    club::remember(folder);
-    let bootstrap = installed
-        .files
-        .iter()
-        .find(|file| file.ends_with(update::BOOTSTRAP))
-        .cloned()
-        .unwrap_or_else(|| folder.join(update::BOOTSTRAP));
-    // The last word: a band across the window, green when all is in place.
-    let (how, head) = game.band(&release.version);
-    let mut band = vec![head];
-    let shown = folder.display().to_string();
-    let here = [("folder", shown.as_str())];
-    match game {
-        Game::There | Game::Unwritten => (),
-        Game::Later => {
-            band.push(
+    let (game, put_now) = put_game(folder, beside, &release, game.as_deref())?;
+    // A build put in place now is the one the club plays: a release brings its game with it. One
+    // that was already there is, when the build the club would play is not ready.
+    if let Game::There(tag) = &game {
+        let installed = backend::installed();
+        let played = config
+            .versions
+            .build(&installed)
+            .map(str::to_string)
+            .or_else(|| installed.first().cloned());
+        if played.as_deref() != Some(tag.as_str())
+            && (put_now || !played.as_deref().is_some_and(game::ready))
+        {
+            play(folder, tag)?;
+        }
+    }
+    // The root program carries the folder's address: a copy of it, taken onto a PC's desktop,
+    // starts the club from there.
+    let root_program = folder.join(update::BOOTSTRAP);
+    match address::write_into(&root_program, folder) {
+        Ok(()) => say!(
+            Level::Done,
+            "{}",
+            trf(
+                "{file} carries the club folder's address: copied onto a PC, it starts the club \
+                 from there.",
+                &[("file", &root_program.display().to_string())]
+            )
+        ),
+        Err(why) => say!(Level::Warn, "{why}"),
+    }
+    if share::on_a_share(folder) {
+        // Students read the club's folder and write in online\, where their hosted servers are
+        // announced. Given when this session may change the rights; the command to give them
+        // when it may not.
+        if let Err(why) = share::let_students_in(folder) {
+            say!(
+                Level::Warn,
+                "{}",
                 trf(
-                    "No game was found on this computer: copy the `core` folder of a folder that \
-                     has the game next to this program (into {folder}), then open this program \
-                     again.",
-                    &here
+                    "Students could not be given the rights they need in this folder, and other \
+                     students will not see the servers hosted here. On the file server, as an \
+                     administrator: icacls \"{folder}\" /grant *S-1-5-11:(OI)(CI)(RX) and icacls \
+                     \"{folder}\\online\" /grant *S-1-5-11:(OI)(CI)(M) ({why}).",
+                    &[("folder", &folder.display().to_string()), ("why", &why),],
                 )
-                .to_string(),
-            );
-            band.push(
-                tr("No game anywhere yet? The installation steps of the README say how to put one in place: club-admin install-core, then club-admin prepare.")
-                    .to_string(),
             );
         }
-        Game::ToPrepare => band.push(
-            tr("Prepare the game's files, once, from a computer where Minecraft 26.3 is installed: club-admin prepare.")
-                .to_string(),
-        ),
+    } else {
+        say!(
+            Level::Warn,
+            "{}",
+            tr(
+                "This folder is on this computer and not on a share: the other PCs of the room \
+               will not see it. For the room, open this program in the shared folder."
+            )
+        );
     }
+    // The next installer on this computer knows the game may be here.
+    club::remember(folder);
+    // The last word: a band across the window, green when all is in place.
+    let (how, mut band) = game.band(&release.version);
     band.push(
         trf(
-            "On each PC, make a shortcut to {file}.",
-            &[("file", &bootstrap.display().to_string())],
+            "On each PC of the room, copy this file onto the desktop: {file}.",
+            &[("file", &root_program.display().to_string())],
         )
         .to_string(),
     );
     out::blank();
     out::banner(how, &band);
-    say!(out::Level::Title, "{}", tr("What is left to do:"));
-    for step in [
-        tr("Correct club.toml (the club's name, its server's address), then: club-admin sync"),
-        tr("On the file server, tools/school/setup-share.ps1: students read everything and write in online\\ alone."),
-    ] {
-        say!(out::Level::Info, "  • {}", step);
-    }
     if !yes {
         wait_for_enter();
     }
     Ok(0)
 }
 
-/// The newest build a `core` folder holds, by its folder's name ([`club::newer`]).
-fn build_in(core: &Path) -> Option<String> {
-    fs::read_dir(core)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| path.join(program()).is_file())
-        .filter_map(|path| path.file_name().map(|n| n.to_string_lossy().into_owned()))
-        .max_by(|a, b| club::newer(a, b))
+/// Set in the tool an older installer handed over to ([`hand_over`]): it does not hand over in
+/// its turn.
+const HANDED: &str = "HORIZON_CLUB_HANDED_OVER";
+
+/// Lets the tool the release just installed, in `admin\`, finish: this program is older than it.
+/// That tool's exit code.
+fn hand_over(folder: &Path, yes: bool) -> Result<i32, String> {
+    say!(
+        Level::Info,
+        "{}",
+        tr("This program is older than the release: the release's own tool finishes the install.")
+    );
+    // The tool is found by its name, with its folder first in the search path.
+    let inherited = std::env::var_os("PATH").unwrap_or_default();
+    let path = std::env::join_paths(
+        std::iter::once(folder.join("admin")).chain(std::env::split_paths(&inherited)),
+    )
+    .unwrap_or(inherited);
+    let mut command = Command::new("club-admin.exe");
+    command
+        .arg("install")
+        .arg("--root")
+        .arg(folder)
+        .env("PATH", path)
+        .env(HANDED, "1")
+        .stdin(Stdio::inherit())
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit());
+    if yes {
+        command.arg("--yes");
+    }
+    let status = command.status().map_err(|e| {
+        trf(
+            "The release's tool could not be started: {error}.",
+            &[("error", &e.to_string())],
+        )
+    })?;
+    Ok(status.code().unwrap_or(1))
 }
 
-/// A build named by `--game`: the folder itself, or the one build it holds (a `core` folder).
-fn build_within(named: &Path) -> Option<PathBuf> {
-    if named.join(program()).is_file() {
-        return Some(named.to_path_buf());
-    }
-    let builds: Vec<PathBuf> = fs::read_dir(named)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| path.join(program()).is_file())
-        .collect();
-    match builds.as_slice() {
-        [only] => Some(only.clone()),
-        _ => None,
-    }
-}
-
-/// The game to put into `folder`, without asking anyone: what `named` (`--game`) says, when it is
-/// a build; else a build already in `folder`'s `core\`; else a build of the first of the `known`
-/// club folders that has one.
-fn find_game(folder: &Path, named: Option<&Path>, known: &[PathBuf]) -> Found {
+/// Puts the game in place, without asking anyone, and says whether a build was put there now:
+/// that one is the one the club plays. What `named` (`--game`) says, when it is a build; else what
+/// the folder holds, when it is the release's own game ([`game::kept`]): nothing is downloaded;
+/// else the release's archive ([`game_archive`]), unpacked into `core\`; else, in a release from
+/// before 0.5.0, a build of another club folder of this computer ([`game::in_known`]). What is in
+/// place is then made ready ([`ready_now`]).
+fn put_game(
+    folder: &Path,
+    beside: &Path,
+    release: &update::Release,
+    named: Option<&Path>,
+) -> Result<(Game, bool), String> {
+    let core = folder.join("core");
     if let Some(from) = named.and_then(build_within) {
         let tag = from
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        return Found::From { from, tag };
+        if !core.join(&tag).join(game::program()).is_file() {
+            install_build(&core, &from, Some(tag.clone()))?;
+        }
+        say!(
+            Level::Info,
+            "{}",
+            trf("The game is in core\\{tag}.", &[("tag", &tag)])
+        );
+        return Ok((ready_now(&tag), true));
     }
-    if let Some(tag) = build_in(&folder.join("core")) {
-        return Found::There(tag);
+    let held = build_in(&core);
+    // The release's list of hashes names its archive of the game: by that line a folder knows
+    // whether the release's game is the one it holds.
+    let sums = update::sums(release, beside)?;
+    let archive = update::listed_hash(&sums, update::CORE);
+    if let Some(tag) = game::kept(
+        held.as_deref(),
+        game::from_release(&core).as_deref(),
+        archive.as_deref(),
+    ) {
+        say!(
+            Level::Done,
+            "{}",
+            trf(
+                "core\\{tag} is already there: the game is kept.",
+                &[("tag", &tag)]
+            )
+        );
+        return Ok((ready_now(&tag), false));
     }
-    known
-        .iter()
-        .find_map(|known| {
-            let tag = build_in(&known.join("core"))?;
-            Some(Found::From {
-                from: known.join("core").join(&tag),
-                tag,
-            })
-        })
-        .unwrap_or(Found::None)
+    if let Some(bytes) = game_archive(release, beside, &sums)? {
+        say!(Level::Step, "{}", tr("Putting the game in place…"));
+        let tag = game::unpack(&bytes, &core)?;
+        if let Some(hash) = &archive {
+            game::note(&core, hash)?;
+        }
+        return Ok((ready_now(&tag), true));
+    }
+    if let Some(tag) = &held {
+        return Ok((ready_now(tag), false));
+    }
+    if let Some((from, tag)) = game::in_known(&club::known()) {
+        say!(
+            Level::Step,
+            "{}",
+            trf(
+                "Copying the game from {folder}… It takes a few minutes.",
+                &[("folder", &from.display().to_string())]
+            )
+        );
+        match install_build(&core, &from, Some(tag.clone())) {
+            Ok(tag) => {
+                say!(
+                    Level::Info,
+                    "{}",
+                    trf("The game is in core\\{tag}.", &[("tag", &tag)])
+                );
+                return Ok((ready_now(&tag), true));
+            }
+            Err(why) => say!(Level::Error, "{why}"),
+        }
+    }
+    Ok((Game::Later, false))
 }
 
-/// Puts the game found in place, then writes its data file: a build whose game files are not
-/// prepared has none to write, and `prepare` is said at the end.
-fn put_game(found: &Found) -> Game {
-    let tag = match found {
-        Found::There(tag) => {
-            say!(
-                Level::Done,
-                "{}",
-                trf(
-                    "core\\{tag} is already there: the game is kept.",
-                    &[("tag", tag)]
-                )
-            );
-            tag.clone()
-        }
-        Found::From { from, tag } => {
-            say!(
-                Level::Step,
-                "{}",
-                trf(
-                    "Copying the game from {folder}… It takes a few minutes.",
-                    &[("folder", &from.display().to_string())]
-                )
-            );
-            match install_build(&club::versions_dir(), from, Some(tag.clone())) {
-                Ok(tag) => {
-                    say!(
-                        Level::Info,
-                        "{}",
-                        trf("The game is in core\\{tag}.", &[("tag", &tag)])
-                    );
-                    tag
-                }
-                Err(why) => {
-                    say!(out::Level::Error, "{why}");
-                    return Game::Later;
-                }
+/// The release's archive of the game: the file beside the installer when it is the release's,
+/// else downloaded from the release; none when the release carries no game and none is beside.
+fn game_archive(
+    release: &update::Release,
+    beside: &Path,
+    sums: &[u8],
+) -> Result<Option<Vec<u8>>, String> {
+    let name = update::CORE;
+    let mine = fs::read(beside.join(name))
+        .ok()
+        .filter(|bytes| update::verify_file(bytes, sums, name).is_ok());
+    if let Some(bytes) = mine {
+        say!(
+            Level::Done,
+            "{}",
+            trf("{name}: the file beside the installer.", &[("name", name)])
+        );
+        return Ok(Some(bytes));
+    }
+    if release.core.is_none() {
+        return Ok(None);
+    }
+    say!(
+        Level::Step,
+        "{}",
+        trf("{name}: downloading…", &[("name", name)])
+    );
+    let bytes = update::fetch_file(release, name, sums)?;
+    say!(
+        Level::Done,
+        "{}",
+        trf("{name}: checked by its hash.", &[("name", name)])
+    );
+    Ok(Some(bytes))
+}
+
+/// Makes the build in place ready to be played: its files prepared from Mojang when they are not
+/// ([`prepare`], which writes its data file too), else its data file written for this folder.
+fn ready_now(tag: &str) -> Game {
+    if !backend::check_prepared(tag) {
+        say!(
+            Level::Step,
+            "{}",
+            trf(
+                "Preparing the game's files of core\\{tag}: from Mojang, a few minutes.",
+                &[("tag", tag)]
+            )
+        );
+        return match prepare(tag, None, true, None, None) {
+            Ok(()) => Game::There(tag.to_owned()),
+            Err(why) => {
+                say!(Level::Error, "{why}");
+                Game::Unprepared(why)
             }
-        }
-        Found::None => return Game::Later,
-    };
-    match data_file(&tag) {
-        Ok(()) => Game::There,
+        };
+    }
+    match data_file(tag) {
+        Ok(()) => Game::There(tag.to_owned()),
         Err(why) => {
-            // Not prepared is said and has its way (`prepare`); prepared, with a file that would
-            // not be written, is an error.
-            let prepared = backend::check_prepared(&tag);
-            say!(if prepared { Level::Error } else { Level::Warn }, "{why}");
-            if prepared {
-                Game::Unwritten
-            } else {
-                Game::ToPrepare
-            }
+            say!(Level::Error, "{why}");
+            Game::Unwritten(tag.to_owned())
         }
     }
+}
+
+/// Makes the club play the build `tag` (`[versions] active` in `club.toml`).
+fn play(folder: &Path, tag: &str) -> Result<(), String> {
+    let path = folder.join(config::FILE);
+    let text = read_club_toml(&path)?;
+    let edited = edits::set_active(&text, tag)?;
+    write_atomic(&path, &edited)?;
+    say!(
+        Level::Done,
+        "{}",
+        trf(
+            "core\\{tag} is the build the club plays ([versions] active in club.toml).",
+            &[("tag", tag)]
+        )
+    );
+    Ok(())
 }
 
 /// The release to install: GitHub's newest; offline, the one whose files sit beside the
@@ -406,16 +531,18 @@ fn newest_release(beside: &Path) -> Result<update::Release, String> {
                 sums: String::new(),
                 bootstrap: None,
                 admin: None,
+                core: None,
             })
         }
     }
 }
 
-/// `club.toml` as a club folder starts with it: the spec's example (launcher-target.md, section
-/// 3), for the supervisor to correct.
+/// `club.toml` as a club folder starts with it. Every line has a value by default, and the file
+/// works as it is: it is there for the supervisor who wants to change the club's name or to add
+/// the club's server.
 const MODEL: &str = r#"# Horizon Club : la configuration du club. Chaque ligne a une valeur par défaut :
-# sans rien changer, le club joue. À corriger : le nom du club et l'adresse de son serveur.
-# Après une modification : admin\club-admin.exe sync
+# sans rien changer, le club joue. C'est ici qu'on change le nom du club ou qu'on ajoute le
+# serveur du club. Après une modification : admin\club-admin.exe sync
 
 [club]
 name = "Club Minecraft"          # le titre de la fenêtre
@@ -424,9 +551,11 @@ identity = "windows"             # le nom du joueur vient de la session Windows
 shared_accounts = []             # sessions Windows que plusieurs élèves partagent : avec l'une
                                  # d'elles, le launcher refuse de jouer et dit pourquoi
 
-[[servers]]                      # les serveurs que le club propose, dans cet ordre
-name = "Serveur du club"
-address = "mc-club.example.edu"  # un port après les deux points seulement s'il n'est pas 25565
+# Les serveurs que le club propose, dans cet ordre (facultatif : sans eux, les élèves jouent seuls
+# ou sur les serveurs qu'ils hébergent pendant le club) :
+# [[servers]]
+# name = "Serveur du club"
+# address = "mc-club.example.edu"  # un port après les deux points seulement s'il n'est pas 25565
 
 [game]                           # écrit dans les options d'un élève à son premier lancement
 render_distance = 8
@@ -448,122 +577,69 @@ eula_accepted = true             # le responsable accepte l'EULA de Minecraft po
 mod tests {
     use super::*;
 
-    fn scratch(name: &str) -> PathBuf {
-        let folder =
-            std::env::temp_dir().join(format!("horizon-club-admin-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&folder);
-        folder
-    }
-
-    /// A build folder holding the game's program.
-    fn build(core: &Path, tag: &str) -> PathBuf {
-        let path = core.join(tag);
-        fs::create_dir_all(&path).unwrap();
-        fs::write(path.join(program()), "MZ the game").unwrap();
-        path
-    }
-
-    /// The model the installer writes is a `club.toml` the launcher reads whole.
+    /// The model the installer writes is a `club.toml` the launcher reads whole, and one that
+    /// works with nothing changed: no server, so no server out of reach in the students' list.
     #[test]
     fn the_model_club_toml_is_read_as_it_is_written() {
         let config = config::Config::parse(MODEL).unwrap();
         assert_eq!(config.club.language, config::Language::French);
         assert_eq!(config.game.gui_scale, 2);
         assert!(config.club.shared_accounts.is_empty());
-        assert_eq!(config.servers.len(), 1);
+        assert!(config.servers.is_empty(), "{:?}", config.servers);
+        assert_eq!(config.hosting.first_port, 25565);
+        // An uncommented server is one the supervisor added.
+        let model = MODEL.replace('\r', "");
+        let with_server = model.replace(
+            "# [[servers]]\n# name = \"Serveur du club\"\n# address = \"mc-club.example.edu\"",
+            "[[servers]]\nname = \"Serveur du club\"\naddress = \"mc-club.example.edu\"",
+        );
+        assert_ne!(with_server, model, "the commented server is in the model");
+        assert_eq!(
+            config::Config::parse(&with_server).unwrap().servers.len(),
+            1
+        );
     }
 
     /// The program installs where it is, `--root` elsewhere; from the `admin\` of a club folder,
     /// into the club folder.
     #[test]
     fn it_installs_where_it_is_unless_named_or_in_a_club_s_admin_folder() {
-        let root = scratch("folder-of");
-        let club = root.join("club");
+        let root = tempfile::tempdir().unwrap();
+        let club = root.path().join("club");
         let admin = club.join("admin");
         fs::create_dir_all(&admin).unwrap();
         // An `admin` folder that is not a club's is a folder like any other.
         assert_eq!(folder_of(None, &admin), admin);
         fs::write(club.join(config::FILE), MODEL).unwrap();
         assert_eq!(folder_of(None, &admin), club);
-        assert_eq!(folder_of(None, &root), root);
+        assert_eq!(folder_of(None, root.path()), root.path().to_path_buf());
         assert_eq!(
             folder_of(Some(&club), &admin),
             std::path::absolute(&club).unwrap()
         );
     }
 
-    /// The game is found without asking: what was named, else what the folder already holds,
-    /// else what another club folder of this computer holds; never the folder itself twice.
+    /// How the install ended is said by a band: green only when all is in place; what is missing
+    /// is named, and what needs a step says it.
     #[test]
-    fn the_game_is_found_in_the_folder_then_on_this_computer() {
-        let root = scratch("find-game");
-        let (folder, other, empty, gone) = (
-            root.join("folder"),
-            root.join("other"),
-            root.join("empty"),
-            root.join("gone"),
-        );
-        fs::create_dir_all(&folder).unwrap();
-        build(&root.join("empty").join("core"), "26.3-20261101");
-        let _ = fs::remove_dir_all(&empty);
-        build(&other.join("core"), "26.3-20261101");
-        build(&other.join("core"), "26.3-20261102");
-        // A folder with only a file named like a build is no build.
-        fs::create_dir_all(other.join("core").join("26.3-20261130")).unwrap();
-        fs::write(
-            other.join("core").join("26.3-20261130").join("notes.txt"),
-            "x",
-        )
-        .unwrap();
-
-        // Nothing anywhere: none.
-        assert_eq!(
-            find_game(&folder, None, std::slice::from_ref(&gone)),
-            Found::None
-        );
-        // The folder's own game comes first, and the newest build of it.
-        build(&folder.join("core"), "26.3-20261101");
-        build(&folder.join("core"), "26.3-20261102");
-        assert_eq!(
-            find_game(&folder, None, std::slice::from_ref(&other)),
-            Found::There("26.3-20261102".into())
-        );
-        // Without one, the first known club folder that has the game, its newest build.
-        let _ = fs::remove_dir_all(folder.join("core"));
-        let known = vec![gone, other.join(""), folder.clone()];
-        assert_eq!(
-            find_game(&folder, None, &known),
-            Found::From {
-                from: other.join("core").join("26.3-20261102"),
-                tag: "26.3-20261102".into()
-            }
-        );
-        // What was named wins over everything, as a build or as the folder holding one. A folder
-        // that is no build changes nothing: the search goes on as if nothing was named.
-        let named = root.join("named");
-        fs::create_dir_all(named.join("26.3-20261109")).unwrap();
-        assert_eq!(
-            find_game(&folder, Some(&named), &known),
-            Found::From {
-                from: other.join("core").join("26.3-20261102"),
-                tag: "26.3-20261102".into()
-            }
-        );
-        let only = build(&named, "26.3-20261109");
-        assert_eq!(
-            find_game(&folder, Some(&named), &known),
-            Found::From {
-                from: only.clone(),
-                tag: "26.3-20261109".into()
-            }
-        );
-        assert_eq!(
-            find_game(&folder, Some(&only), &[]),
-            Found::From {
-                from: only,
-                tag: "26.3-20261109".into()
-            }
-        );
-        let _ = fs::remove_dir_all(&root);
+    fn the_band_is_green_only_when_all_is_in_place() {
+        let (how, lines) = Game::There("club-5-abc1234".into()).band("0.5.0");
+        assert_eq!(how, out::Banner::Good);
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].contains("with no error"), "{lines:?}");
+        // The game is there, its data file is not: said, and nothing to run.
+        let (how, lines) = Game::Unwritten("club-5-abc1234".into()).band("0.5.0");
+        assert_eq!(how, out::Banner::Attention);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        // What could not be done, or is missing: said with what to do about it.
+        for game in [Game::Unprepared("why".into()), Game::Later] {
+            let (how, lines) = game.band("0.5.0");
+            assert_eq!(how, out::Banner::Attention, "{lines:?}");
+            assert_eq!(lines.len(), 2, "{lines:?}");
+            assert!(lines[0].contains("but"), "{lines:?}");
+            assert!(
+                lines[1].contains("Open this program") || lines[1].contains("Open the installer")
+            );
+        }
     }
 }

@@ -3,6 +3,11 @@
 //! launcher by adding its folder and changing one line in `app\current.txt`; this executable
 //! never changes.
 //!
+//! It lives at the share's root, and a copy of it is what each PC of the room gets: the
+//! installer writes the club folder's address into that copy ([`ADDRESS`]), so, taken onto a
+//! desktop, it still starts the launcher from the share. The program at the root needs no
+//! address: the folder is its own.
+//!
 //! It takes no arguments and gives the launcher none: it only goes to the launcher's folder and
 //! starts the launcher by its name. The launcher finds the club's folder from its own place.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
@@ -12,21 +17,103 @@ use std::process::{Command, Stdio};
 
 /// The launcher's executable inside `app\<version>`.
 const LAUNCHER: &str = "HorizonClubLauncher.exe";
+/// The file that says a folder is the club's: its configuration.
+const CLUB_FILE: &str = "club.toml";
 /// The product's folder in the user's local data: the logs.
 const DATA: &str = "HorizonClub";
 
+/// The start of [`ADDRESS`] in this program's file, by which the installer finds it.
+const MARK: [u8; 16] = *b"HorizonClub:root";
+/// The most an address takes: UTF-16 units, two bytes each.
+const ADDRESS_UNITS: usize = 1024;
+
+/// The club folder's address, as the installer writes it into this program's own file: the
+/// [`MARK`], then the address's length in UTF-16 units, then the address. A file nobody wrote
+/// in holds no address (its length reads as 0xFFFF).
+static ADDRESS: [u8; MARK.len() + 2 + 2 * ADDRESS_UNITS] = with_mark();
+
+/// [`ADDRESS`] as it is built: the mark, then nothing but 0xFF.
+const fn with_mark() -> [u8; MARK.len() + 2 + 2 * ADDRESS_UNITS] {
+    let mut slot = [0xFF; MARK.len() + 2 + 2 * ADDRESS_UNITS];
+    let mut at = 0;
+    while at < MARK.len() {
+        slot[at] = MARK[at];
+        at += 1;
+    }
+    slot
+}
+
 fn main() {
-    let root = match std::env::current_exe() {
-        Ok(exe) => exe.parent().map(PathBuf::from).unwrap_or_default(),
+    let exe = match std::env::current_exe() {
+        Ok(exe) => exe,
         Err(e) => fail(&data_dir(), &say(Message::Exe, &[&e.to_string()])),
     };
+    let (root, elsewhere) = root_of(&exe);
+    // `HORIZON_BOOTSTRAP_WHERE`: says which folder it would start the launcher from (the address
+    // its file carries, when it carries one), and starts nothing. For a check of a copy of this
+    // program.
+    if std::env::var_os("HORIZON_BOOTSTRAP_WHERE").is_some_and(|set| !set.is_empty()) {
+        println!("{}", elsewhere.as_deref().unwrap_or(&root).display());
+        return;
+    }
     let data = data_dir();
+    if let Some(address) = elsewhere {
+        fail(&data, &say(Message::Unreachable, &[&address.display()]));
+    }
     let _ = std::fs::create_dir_all(&data);
     let code = match run(&root, &data) {
         Ok(code) => code,
         Err(message) => fail(&data, &message),
     };
     std::process::exit(code);
+}
+
+/// The club's folder for the program at `exe`, and, when its file carries an address that names
+/// no folder it can reach, that address: its own folder, when that holds `app\current.txt` (the
+/// program at the share's root); else the address its file carries, when that folder is a club's.
+fn root_of(exe: &Path) -> (PathBuf, Option<PathBuf>) {
+    let beside = exe.parent().map(PathBuf::from).unwrap_or_default();
+    if beside.join("app").join("current.txt").is_file() {
+        return (beside, None);
+    }
+    match address() {
+        Some(root) if root.join(CLUB_FILE).is_file() => (root, None),
+        elsewhere => (beside, elsewhere),
+    }
+}
+
+/// The address this program's file carries, if the installer wrote one. Read in spite of the
+/// optimiser: the file is changed after it is built.
+fn address() -> Option<PathBuf> {
+    address_in(std::hint::black_box(&ADDRESS))
+}
+
+/// [`address`] where it lies in a program's bytes: [`MARK`], the length, the UTF-16 address.
+fn address_in(slot: &[u8]) -> Option<PathBuf> {
+    let (mark, rest) = slot.split_at_checked(MARK.len())?;
+    if mark != MARK {
+        return None;
+    }
+    let (length, units) = rest.split_at_checked(2)?;
+    let length = u16::from_le_bytes([length[0], length[1]]) as usize;
+    if length == 0 || length > ADDRESS_UNITS {
+        return None;
+    }
+    let units: Vec<u16> = units[..2 * length]
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|unit| u16::from_le_bytes(*unit))
+        .collect();
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStringExt;
+        Some(PathBuf::from(std::ffi::OsString::from_wide(&units)))
+    }
+    #[cfg(not(windows))]
+    {
+        Some(PathBuf::from(String::from_utf16_lossy(&units)))
+    }
 }
 
 fn run(root: &Path, data: &Path) -> Result<i32, String> {
@@ -75,8 +162,8 @@ impl Version {
 }
 
 fn read_version(path: &Path) -> Result<Version, String> {
-    let text = std::fs::read_to_string(path)
-        .map_err(|_| say(Message::NoCurrent, &[&path.display()]))?;
+    let text =
+        std::fs::read_to_string(path).map_err(|_| say(Message::NoCurrent, &[&path.display()]))?;
     let name = text.trim();
     let plain = !name.is_empty()
         && name.len() <= 64
@@ -119,7 +206,11 @@ fn fail(data: &Path, message: &str) -> ! {
 fn log_line(data: &Path, message: &str) {
     use std::io::Write;
     let path = data.join("bootstrap.log");
-    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
         let _ = writeln!(file, "{message}");
     }
 }
@@ -134,6 +225,7 @@ enum Message {
     Go,
     Start,
     Exited,
+    Unreachable,
 }
 
 impl Message {
@@ -170,7 +262,68 @@ impl Message {
                 "Le launcher s'est arrêté avec le code {0}.",
                 "The launcher exited with code {0}.",
             ),
+            // A copy of the program taken onto a PC, on a network where the share is not to be
+            // reached (the college's is closed, the PC is elsewhere).
+            Unreachable => (
+                "Horizon Club ne trouve pas le dossier du club ({0}). Cet ordinateur est-il sur le réseau du collège ?",
+                "Horizon Club cannot find the club's folder ({0}). Is this computer on the college's network?",
+            ),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The place the installer finds in a program's file, and writes after.
+    fn place() -> Vec<u8> {
+        ADDRESS.to_vec()
+    }
+
+    /// What the installer writes: the address's length in UTF-16 units, then the address.
+    fn written(address: &str) -> Vec<u8> {
+        let units: Vec<u16> = address.encode_utf16().collect();
+        let mut slot = place();
+        slot[MARK.len()..MARK.len() + 2].copy_from_slice(&(units.len() as u16).to_le_bytes());
+        for (at, unit) in units.iter().enumerate() {
+            slot[MARK.len() + 2 + 2 * at..MARK.len() + 4 + 2 * at]
+                .copy_from_slice(&unit.to_le_bytes());
+        }
+        slot
+    }
+
+    /// A program the installer wrote an address into leads to that folder, whatever its own
+    /// place; one nobody wrote in carries none.
+    #[test]
+    fn a_program_carries_the_club_folder_s_address_when_the_installer_wrote_it() {
+        for address in [
+            r"\\serveur\Horizon",
+            r"\\file-server.college.edu\clubs\minecraft\Horizon",
+            r"C:\Users\Bastien\Documents\Projects\horizon\dist\HorizonClub",
+            "D://un dossier/avec des accents/éè",
+        ] {
+            assert_eq!(
+                address_in(&written(address)),
+                Some(PathBuf::from(address)),
+                "{address}"
+            );
+        }
+        assert_eq!(address_in(&place()), None, "a file nobody wrote in");
+        let mut other = place();
+        other[0] ^= 0xFF;
+        assert_eq!(address_in(&other), None, "another mark");
+        let mut long = place();
+        long[MARK.len()..MARK.len() + 2]
+            .copy_from_slice(&((ADDRESS_UNITS + 1) as u16).to_le_bytes());
+        assert_eq!(address_in(&long), None);
+    }
+
+    /// The mark is in the place, once, where the installer looks for it.
+    #[test]
+    fn the_mark_opens_the_place() {
+        assert_eq!(&place()[..MARK.len()], &MARK);
+        assert!(place()[MARK.len()..].iter().all(|byte| *byte == 0xFF));
     }
 }
 
@@ -187,7 +340,12 @@ fn say(message: Message, args: &[&dyn std::fmt::Display]) -> String {
 mod platform {
     #[link(name = "user32")]
     extern "system" {
-        fn MessageBoxW(window: *mut core::ffi::c_void, text: *const u16, caption: *const u16, kind: u32) -> i32;
+        fn MessageBoxW(
+            window: *mut core::ffi::c_void,
+            text: *const u16,
+            caption: *const u16,
+            kind: u32,
+        ) -> i32;
     }
     #[link(name = "kernel32")]
     extern "system" {
@@ -211,7 +369,12 @@ mod platform {
         const MB_ICONERROR: u32 = 0x10;
         // SAFETY: both strings end with a null character, and the window may be none.
         unsafe {
-            MessageBoxW(std::ptr::null_mut(), text.as_ptr(), caption.as_ptr(), MB_ICONERROR);
+            MessageBoxW(
+                std::ptr::null_mut(),
+                text.as_ptr(),
+                caption.as_ptr(),
+                MB_ICONERROR,
+            );
         }
     }
 }
