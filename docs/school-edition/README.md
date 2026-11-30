@@ -185,6 +185,14 @@ Un build qui n'est pas celui d'une release se pose toujours avec `club-admin ins
 
 Le workflow `club core` (`gh workflow run club-core.yml --ref club`) construit le même build à chaque changement du moteur sur `club`, en artefact gardé 14 jours : il sert à essayer un build sans faire de release.
 
+**Sans compilateur sur son ordinateur.** Les outils de compilation peuvent manquer à l'ordinateur d'où l'on travaille (ils ont manqué au responsable du dépôt à partir du 30 novembre 2026). Les programmes se font alors construire et tester par GitHub, avant de les essayer sur cet ordinateur, qui n'a besoin d'aucun compilateur pour cela : pousser la branche `club` sous le nom `club-try`.
+
+```sh
+git push origin club:club-try
+```
+
+Le workflow `club try` (.github/workflows/club-try.yml, qui vit sur `club` pour que cette branche le porte) vérifie la mise en page et le style, lance les tests des deux espaces de travail, construit les trois programmes et les remet dans l'artefact `club-programs`, gardé trois jours (`gh run download -n club-programs`). La branche `club-try` ne se fusionne jamais : elle se supprime une fois la release faite (`git push origin --delete club-try`). Les programmes de l'artefact portent le numéro de la version à venir, plus récent que celui de la dernière release : pour essayer l'installateur, poser à côté de lui les six fichiers d'une release (les trois programmes de l'artefact, l'archive du jeu d'une release et une liste d'empreintes `sha256sum --text`), et donner à `HORIZON_CLUB_RELEASES` une adresse de GitHub qui n'est pas une release : il prend alors les fichiers à côté de lui. L'amorce d'une archive ainsi faite s'essaie par `HORIZON_BOOTSTRAP_PC=1`. La précaution à prendre avec l'artefact seul : ses tests ont tourné sur GitHub, mais ce qui demande les droits d'un administrateur ne peut être essayé que sur un poste.
+
 Sans le workflow, une release se fait à la main, avec les mêmes fichiers : construire sous `RUSTFLAGS=-C target-feature=+crt-static` le jeu, le préparateur et le serveur, le launcher et `club-admin` (`cargo build --release --manifest-path launcher/Cargo.toml --bin HorizonClubLauncher --bin club-admin`) et l'amorce (`cd launcher/bootstrap && cargo build --release`) ; recopier `club-admin.exe` sous le nom `HorizonClubSetup.exe` ; faire de `core.zip` l'archive d'un seul dossier, le build (ses trois programmes, `research-lock.json`, `LICENSE`, `LICENSES\`, `dxcompiler.dll`, et les sources que le préparateur lit : `tools\`, `mods\horizon\src\test\java\`, `crates\horizon-prepare\`) ; écrire `SHA256SUMS.txt`, une ligne `<empreinte>  <nom du fichier>` par fichier (`sha256sum HorizonClubLauncher.exe HorizonClub.exe club-admin.exe HorizonClubSetup.exe core.zip > SHA256SUMS.txt`) ; puis `gh release create v<version> --verify-tag --title <version> --notes-file <notes> --latest` avec ces six fichiers.
 
 ## Points de vigilance

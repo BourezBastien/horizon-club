@@ -1,0 +1,69 @@
+name: club try
+# Builds and tests the school edition's programs for Windows x64 on the branch `club-try`, and
+# hands them over as an artifact. For a computer that has no compiler of its own (its build
+# tools can be missing): the branch `club` pushed under that name (`git push origin club:club-try`)
+# gets its formatting, its style and its tests checked here, and its three programs built, to be
+# tried on that computer before a release is made of them (docs/school-edition/README.md,
+# « Publier une nouvelle version »). Nothing here reaches a release, and the branch is never
+# merged: it is deleted afterwards. The file lives on `club`, so that a `club-try` made from it
+# holds it.
+on:
+  push:
+    branches: [club-try]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  programs:
+    name: the school edition's programs, built and tested
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      # The C runtime inside the programs, as the release's build has it (club-release.yml).
+      RUSTFLAGS: -C target-feature=+crt-static
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: rust
+        run: echo "version=$(tr -d '\r' < tools/ci/rust-version)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable, 2026-11
+        with:
+          toolchain: ${{ steps.rust.outputs.version }}
+          # The pinned toolchain comes alone: the formatter and the linter are asked for.
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            launcher
+            launcher/bootstrap
+      - name: The formatting
+        run: |
+          cargo fmt --manifest-path launcher/Cargo.toml --check
+          (cd launcher/bootstrap && cargo fmt --check)
+      - name: The linter
+        run: |
+          cargo clippy --manifest-path launcher/Cargo.toml --all-targets -- -D warnings
+          (cd launcher/bootstrap && cargo clippy --all-targets -- -D warnings)
+      - name: The tests
+        run: |
+          cargo test --manifest-path launcher/Cargo.toml
+          (cd launcher/bootstrap && cargo test)
+      - name: The programs
+        run: |
+          cargo build --release --locked --manifest-path launcher/Cargo.toml --bin HorizonClubLauncher --bin club-admin
+          (cd launcher/bootstrap && cargo build --release --locked)
+          mkdir -p out
+          cp launcher/target/release/HorizonClubLauncher.exe launcher/target/release/club-admin.exe out/
+          cp launcher/bootstrap/target/release/HorizonClub.exe out/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: club-programs
+          path: out
+          # Only to hand the programs over to the computer that tries them.
+          retention-days: 3
