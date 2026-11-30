@@ -396,11 +396,24 @@ fn run(
 const DATA_FILE: &str = horizon_platform::prepared_files::FILE_NAME;
 
 /// Puts a built game folder into `core\<tag>\`: `tag`, else the folder's own name. Then the
-/// build's data file is written ([`data_file`]), when the folder's game files are prepared. The
-/// tag the build was installed under.
+/// build's data file is written ([`data_file`]). A build whose game files are not prepared yet, as
+/// one just built is, is in place all the same: the command to run next is said, not failed.
+/// The tag the build was installed under.
 pub(crate) fn install_core(from: &Path, tag: Option<String>) -> Result<String, String> {
     let tag = install_build(&club::versions_dir(), from, tag)?;
-    data_file(&tag)?;
+    if backend::check_prepared(&tag) {
+        data_file(&tag)?;
+    } else {
+        say!(
+            Level::Warn,
+            "{}",
+            trf(
+                "{tag} is in core\\, but its game files are not prepared yet: club-admin prepare \
+                 --tag {tag}",
+                &[("tag", &tag)]
+            )
+        );
+    }
     Ok(tag)
 }
 

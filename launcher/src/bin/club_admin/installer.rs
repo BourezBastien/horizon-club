@@ -224,14 +224,21 @@ fn install_into(
     let here = [("folder", shown.as_str())];
     match game {
         Game::There | Game::Unwritten => (),
-        Game::Later => band.push(
-            trf(
-                "No game was found on this computer: copy the `core` folder of a folder that has \
-                 the game next to this program (into {folder}), then open this program again.",
-                &here
-            )
-            .to_string(),
-        ),
+        Game::Later => {
+            band.push(
+                trf(
+                    "No game was found on this computer: copy the `core` folder of a folder that \
+                     has the game next to this program (into {folder}), then open this program \
+                     again.",
+                    &here
+                )
+                .to_string(),
+            );
+            band.push(
+                tr("No game anywhere yet? The installation steps of the README say how to put one in place: club-admin install-core, then club-admin prepare.")
+                    .to_string(),
+            );
+        }
         Game::ToPrepare => band.push(
             tr("Prepare the game's files, once, from a computer where Minecraft 26.3 is installed: club-admin prepare.")
                 .to_string(),

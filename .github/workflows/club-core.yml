@@ -1,9 +1,10 @@
 name: club core
 # Builds the school edition's game for Windows x64: the game without Horizon's extras and with the
-# `managed` feature, the server and its supervisor, and the preparer, in the folder a club's share
-# holds as core\<build> (docs/school-edition/README.md, "Un cœur de jeu"). The launcher, the
-# bootstrap and the tools are the fork's own: nothing here builds them, and nothing is downloaded
-# from Mojang: the game's files are prepared on the supervisor's computer.
+# `managed` feature, the server and its supervisor, and the preparer, with what the preparer reads
+# beside its programs, in the folder a club's share holds as core\<build>
+# (docs/school-edition/README.md, "Un cœur de jeu"). The launcher, the bootstrap and the tools
+# of the club are the fork's own: nothing here builds them, and nothing is downloaded from
+# Mojang: the game's files are prepared on the supervisor's computer.
 on:
   workflow_dispatch:
   push:
@@ -78,6 +79,13 @@ jobs:
           # DirectX 12 compiles its shaders with DXC on integrated GPUs, those of the club's small
           # computers (gfx/dx12_compiler.rs): the DLL and its licences, pinned and checksummed.
           python tools/ci/fetch_dxc.py "$out"
+          # What the preparer reads beside its programs when the supervisor prepares the game's
+          # files on their own computer (club-admin prepare): the Java sources of the exporters it
+          # compiles against Minecraft, and the preparer's own sources and tools, as a release
+          # folder of Horizon's carries them (xtask's ARCHIVED). Without them a build just built
+          # cannot be prepared.
+          git archive --format=tar HEAD tools mods/horizon/src/test/java crates/horizon-prepare | tar -x -C "$out"
+          test -f "$out/mods/horizon/src/test/java/dev/horizonlab/parity/PrepareWorker.java" || { echo "::error::the build folder lacks the preparer's sources"; exit 1; }
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
