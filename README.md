@@ -54,6 +54,7 @@ Une seule fois, dans le dossier du club : télécharger le nouveau `HorizonClubS
 
 - `admin\club-admin.exe check` dit toujours où en est le dossier du club, et quoi lancer.
 - Un `HorizonClub.exe` copié sur un poste ne trouve pas le club : `check` dit si celui de la racine porte l'adresse du dossier. Rouvrir l'installateur dans le dossier réécrit cette adresse, et il faut alors recopier le fichier.
+- L'installateur finit en jaune, « les fichiers du jeu n'ont pas pu être préparés » : rouvrir le programme reprend là où il s'est arrêté. La ligne rouge dit pourquoi. Un dossier ouvert par `\\localhost\…` ne peut pas être préparé (Java n'y lit pas les fichiers du jeu) : ouvre le partage par son vrai nom, `\\serveur\Horizon`.
 - Un launcher qui plante laisse un rapport dans `%LOCALAPPDATA%\HorizonClub\launcher\crash-reports\`.
 
 ### Les fichiers d'une release
