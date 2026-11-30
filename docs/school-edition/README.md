@@ -20,7 +20,8 @@ Décisions prises avec le responsable du club :
 
 ```
 \\SERVEUR\Horizon\                   élèves : lecture seule ; responsable : écriture
-├─ HorizonClub.exe                   amorce stable, cible du raccourci bureau
+├─ HorizonClub.exe                   l'amorce ; porte l'adresse du dossier : le fichier à copier
+│                                    sur le bureau de chaque poste
 ├─ club.toml                         la configuration du club
 ├─ app\current.txt, app\<version>\   le launcher, versionné : une mise à jour = une ligne
 ├─ core\<build>\                     horizon-client.exe, horizon-server.exe, horizon-prepare.exe
@@ -117,15 +118,25 @@ tools/school/merge-upstream.sh                                        # branche 
 
 Le script lance la fusion puis remet `launcher/`, `.github/`, `docs/school-edition/` et `tools/school/` exactement à l'état de la branche `club`. Il reste à résoudre à la main les conflits du moteur, attendus autour de la seule fonctionnalité `managed` (`managed.rs` et ses appels), puis à passer les trois vérifications de la page et à committer. La recette a été éprouvée sur un dépôt-jeton avec les quatre sortes de conflits qu'une fusion produit (fichier modifié des deux côtés, supprimé par le fork, ajouté par Horizon, conflit réel dans le moteur). Committer ou ranger tout avant de l'utiliser : ce qu'aucune branche ne suit est supprimé sous ces dossiers.
 
-La CI du fork (`.github/workflows/club-core.yml`) construit le cœur de jeu Windows à chaque changement du moteur sur `club` : profil `release`, dossier `core\club-<numéro>-<commit>\` en artefact, gardé 14 jours. Le dossier porte aussi ce que le préparateur lit à côté de ses programmes quand le responsable prépare le jeu sur son ordinateur : `tools\`, `mods\horizon\src\test\java\` (les sources Java des exportateurs, qu'il compile contre Minecraft) et `crates\horizon-prepare\`, comme un dossier de release d'Horizon (`ARCHIVED` dans `xtask`). Sans elles, `club-admin prepare` ne peut rien faire d'un build qui vient d'être construit. La CI ne prépare pas les fichiers du jeu (ils viennent de Mojang, sur l'ordinateur du responsable).
+La CI du fork (`.github/workflows/club-core.yml`) construit le cœur de jeu Windows à chaque changement du moteur sur `club` : profil `release`, dossier `core\club-<numéro>-<commit>\` en artefact, gardé 14 jours. Le dossier porte aussi ce que le préparateur lit à côté de ses programmes quand le responsable prépare le jeu sur son ordinateur : `tools\`, `mods\horizon\src\test\java\` (les sources Java des exportateurs, qu'il compile contre Minecraft) et `crates\horizon-prepare\`, comme un dossier de release d'Horizon (`ARCHIVED` dans `xtask`). Sans elles, `club-admin prepare` ne peut rien faire d'un build qui vient d'être construit. La CI ne prépare pas les fichiers du jeu (ils viennent de Mojang, sur l'ordinateur du responsable). Le workflow `club release` (.github/workflows/club-release.yml) garde les mêmes étapes : changer les deux ensemble.
 
 À surveiller côté Horizon : #18054 et la PR #18055 (jouer sans compte Microsoft), #17377 (mode portable), #13012 (le launcher quitte le dépôt moteur), #18916 (serveurs anciens par défaut).
 
 ## Déployer
 
-Trois étapes, la première et la troisième avec les droits d'un administrateur.
+Deux gestes, et aucun des deux ne demande de commande.
 
-1. **Le partage** (`tools/school/setup-share.ps1`, sur le serveur de fichiers, dans le dossier que le partage montre) : il crée `app\`, `core\`, `online\` et `admin\`, et règle qui écrit où. Le partage lui-même (son nom, qui peut l'ouvrir) se règle avec l'outil du serveur. Le script a été essayé sur un dossier de test ; il accepte `-WhatIf` pour montrer ce qu'il ferait.
+1. **Ouvrir l'installateur dans le dossier du club** (`HorizonClubSetup.exe`, dans la release, voir plus bas), et lui seul. C'est le seul fichier à télécharger, et il ne pose aucune question. Horizon Club s'installe une seule fois, sur le partage, jamais sur un poste d'élève.
+
+   Il s'installe dans le dossier où il se trouve : le poser dans le dossier du partage et l'ouvrir là, depuis un poste qui ouvre ce dossier par le réseau (`\\SERVEUR\Horizon`, ou une lettre de lecteur). Ouvert par une lettre de lecteur (`Z:\`), il écrit tout par le chemin du partage lui-même (`\\SERVEUR\Horizon`) : c'est celui que tous les postes atteignent. Ouvert sur le serveur de fichiers par un chemin local (`D:\Horizon`), il écrit ce chemin, que les postes ne connaissent pas.
+
+   Il fait tout, dans cet ordre :
+
+   - **les programmes** : l'amorce à la racine, le launcher dans `app\<version>\` avec `current.txt`, `club-admin.exe` dans `admin\`. Les fichiers de la release posés à côté de lui servent tels quels (installation sans réseau) ; sinon il les télécharge de GitHub ; dans les deux cas chacun est vérifié par son empreinte.
+   - **`club.toml` modèle**, s'il n'y en a pas : rien n'y est à changer pour jouer. Puis `managed.txt`.
+   - **le jeu**. La release porte un build (`core.zip`, que le workflow `club release` construit). L'installateur le déballe dans `core\<build>\`, prend ses fichiers sur Mojang et les prépare : une dizaine de minutes, selon le réseau. Rouvert dans un dossier qui tient déjà le jeu de cette release, il le garde et ne télécharge rien ; une release plus récente apporte le sien, et le club le joue. `core\release.txt` dit de quelle archive vient le build en place.
+   - **l'adresse du dossier, écrite dans `HorizonClub.exe`** (`launcher/src/bin/club_admin/address.rs`) : une copie de ce fichier, prise sur le bureau d'un poste, y lit l'adresse et démarre le launcher du partage.
+   - **les droits**, quand le dossier est un partage et que la session peut les changer (`launcher/src/bin/club_admin/share.rs`) : les comptes connectés (`*S-1-5-11`) lisent le dossier et écrivent dans `online\`. Rien n'est retiré. Sinon, une ligne jaune donne les deux commandes `icacls` à lancer sur le serveur. Un dossier qui n'est pas un partage a une ligne jaune aussi : les autres postes ne le verront pas.
 
    | Dossier | Contenu | Responsable | Élèves |
    |---|---|---|---|
@@ -133,23 +144,19 @@ Trois étapes, la première et la troisième avec les droits d'un administrateur
    | `app\` | le launcher, version par version, et `current.txt` | écrit | lecture |
    | `core\` | les builds du jeu et leurs fichiers | écrit | lecture |
    | `online\` | les serveurs hébergés par les élèves, annoncés là, et `online\people\` | écrit | écrit |
-   | `admin\` | `club-admin.exe` | seul | aucun droit |
+   | `admin\` | `club-admin.exe` | écrit | lecture (l'outil n'écrit que là où la session a le droit) |
 
-2. **Installer** : ouvrir `HorizonClubSetup.exe` (dans la release, voir plus bas), et lui seul. C'est le seul fichier à télécharger, et il ne pose aucune question. Les autres fichiers de la release ne se lancent pas seuls : `HorizonClub.exe` cherche `app\current.txt` à côté de lui, et `HorizonClubLauncher.exe` a besoin de `club.toml` et du jeu ; c'est le dossier entier qui fait Horizon Club. Horizon Club s'installe une seule fois, sur le partage, jamais sur un poste d'élève.
+   Le partage lui-même (son nom, qui peut l'ouvrir) se règle avec l'outil du serveur, et doit laisser le groupe des élèves modifier : les droits du dossier font le reste. Avec un partage en lecture seule pour les élèves, `online\` reste fermé aux élèves, et leur launcher le dit. `tools/school/setup-share.ps1` restreint encore `admin\` aux responsables : il n'est plus nécessaire, et il accepte `-WhatIf` pour montrer ce qu'il ferait.
 
-   Il s'installe dans le dossier où il se trouve : le poser dans le dossier du partage (un chemin `\\SERVEUR\Horizon` ou un lecteur réseau mappé) et l'ouvrir là. Il pose l'amorce à la racine, le launcher dans `app\<version>\` avec `current.txt`, `club-admin.exe` dans `admin\`, écrit `managed.txt`, un `club.toml` modèle s'il n'y en a pas, et crée `core\` et `online\people\`. Les fichiers de la release posés à côté de lui servent tels quels (installation sans réseau) ; sinon il les télécharge de GitHub ; dans les deux cas chacun est vérifié par son empreinte.
+   Sa fenêtre est en couleurs, comme celle de toutes les commandes de `club-admin` : une flèche, c'est en cours ; un ✓, c'est fait ; une ligne jaune est à lire avant de continuer ; les chemins, en gris, servent au dépannage ; et la dernière bande dit comment ça s'est terminé, en vert (installé, sans erreur), en jaune (installé, mais le jeu manque ou n'est pas préparé) ou en rouge (l'installation n'a pas pu finir). Écrits dans un fichier ou lus par un script, les mêmes lignes sont en clair, sans couleur (sauf à demander `CLICOLOR_FORCE=1` ; `NO_COLOR=1` les enlève).
 
-   Sa fenêtre est en couleurs, comme celle de toutes les commandes de `club-admin` : une flèche, c'est en cours ; un ✓, c'est fait ; une ligne jaune est à lire avant de continuer ; les chemins, en gris, servent au dépannage ; et la dernière bande dit comment ça s'est terminé, en vert (installé sans erreur), en jaune (installé, mais le jeu manque ou n'est pas préparé) ou en rouge (l'installation n'a pas pu finir). Écrits dans un fichier ou lus par un script, les mêmes lignes sont en clair, sans couleur (sauf à demander `CLICOLOR_FORCE=1` ; `NO_COLOR=1` les enlève).
+   Un installateur plus ancien que l'outil que la release vient de poser dans `admin\` lui laisse finir (`club-admin.exe install --root <dossier>`) : rouvrir un ancien `HorizonClubSetup.exe` installe donc la dernière version entière.
 
-   **Le jeu**, il le cherche seul, dans cet ordre : déjà dans `core\` du dossier, il le garde ; sinon sur cet ordinateur, dans un dossier de club qui l'a (un dossier où `HorizonClub.exe` a été ouvert), et il le copie dans `core\` ; sinon il le dit en une ligne à la fin : recopier le dossier `core` d'un dossier qui a le jeu à côté de `HorizonClubSetup.exe`, puis rouvrir l'installateur. La release n'en contient aucun fichier : le jeu vient d'un build préparé (par exemple le `core\26.3-…` d'une autre installation). Il écrit son `horizon-data.bin` pour le dossier du club : quelques minutes en tout.
+   Pour un script : `admin\club-admin.exe install --root \\SERVEUR\Horizon --yes`. `--root` installe dans un autre dossier que celui de l'outil, `--yes` ferme la fenêtre sans attendre Entrée, `--game <dossier>` fait jouer un build précis au lieu de celui de la release.
 
-   Rouvert dans un dossier déjà installé, il met le launcher à jour et garde le jeu.
+   `admin\club-admin.exe check` dit ensuite si le dossier est prêt, et si le fichier de la racine porte l'adresse du dossier.
 
-   Pour un script : `admin\club-admin.exe install --root \\SERVEUR\Horizon --game <dossier du jeu> --yes`. `--root` installe dans un autre dossier que celui de l'outil, `--game` dit où prendre le jeu, `--yes` ferme la fenêtre sans attendre Entrée.
-
-   Il reste alors, et l'installateur le dit : corriger `club.toml` puis `club-admin sync`, `tools/school/setup-share.ps1` pour les droits, et le raccourci sur chaque poste. `admin\club-admin.exe check` dit ensuite si le dossier est prêt.
-
-3. **Chaque poste** (`tools/school/setup-pc.ps1`, à la main ou par stratégie de groupe) : le raccourci sur le bureau commun et deux règles de pare-feu, entrantes depuis le réseau local seulement : TCP 25565 à 25575 (les serveurs hébergés depuis la page Serveurs) et UDP 4445 (la découverte des mondes ouverts au réseau local). **Ce script n'a pas pu être essayé** : il demande les droits d'administrateur et modifie la machine.
+2. **Copier `HorizonClub.exe` sur le bureau de chaque poste.** Le fichier de la racine trouve le club depuis n'importe où sur un poste du réseau. Pour que les élèves rejoignent les serveurs hébergés depuis la page Serveurs, le pare-feu de chaque poste doit encore les laisser passer : deux règles entrantes, depuis le réseau local seulement, TCP 25565 à 25575 (les serveurs hébergés) et UDP 4445 (la découverte des mondes ouverts au réseau local). `tools/school/setup-pc.ps1` les pose, à la main ou par stratégie de groupe. **Ce script n'a pas pu être essayé** : il demande les droits d'administrateur et modifie la machine. À partir de la version 0.5.1, `HorizonClub.exe` fait ce réglage lui-même à sa première ouverture par un compte administrateur, et le script ne sert plus.
 
 Une limite à connaître : depuis le menu pause du jeu, « Ouvrir au LAN » prend un port que Windows choisit au hasard, et le jeu a un chemin différent dans le profil de chaque élève. Sans règle dédiée, les autres élèves ne peuvent pas rejoindre un monde ouvert ainsi. L'hébergement depuis la page Serveurs n'a pas cette limite. `[lan] open = false` dans `club.toml` masque l'option.
 
@@ -157,29 +164,30 @@ Une limite à connaître : depuis le menu pause du jeu, « Ouvrir au LAN » pren
 
 Le launcher est une seule fois sur le partage : `app\<version>\`, et `app\current.txt` dit la version que les postes démarrent. Une mise à jour se fait donc **une fois, sur le partage** : chaque poste a la nouvelle version à l'ouverture suivante, et rien ne s'installe sur les postes des élèves.
 
-Les versions sont les *releases* du dépôt public du club. Une release porte cinq fichiers : `HorizonClubLauncher.exe`, `HorizonClub.exe` (l'amorce), `club-admin.exe`, `HorizonClubSetup.exe` (l'installateur : le même programme que `club-admin.exe`, sous le nom qui l'ouvre en installant), et `SHA256SUMS.txt`, l'empreinte SHA-256 de chacun. Pour installer, un seul est à télécharger : `HorizonClubSetup.exe`, qui prend les autres lui-même. Les cinq restent dans la release parce que la mise à jour du launcher les y cherche.
+Les versions sont les *releases* du dépôt public du club. Une release porte six fichiers : `HorizonClubLauncher.exe`, `HorizonClub.exe` (l'amorce), `club-admin.exe`, `HorizonClubSetup.exe` (l'installateur : le même programme que `club-admin.exe`, sous le nom qui l'ouvre en installant), `core.zip` (le jeu) et `SHA256SUMS.txt`, l'empreinte SHA-256 de chacun. Pour installer, un seul est à télécharger : `HorizonClubSetup.exe`, qui prend les autres lui-même. Les six restent dans la release parce que l'installateur et la mise à jour du launcher les y cherchent.
 
-- **Depuis le launcher** : à son ouverture, si la session peut écrire dans `app\` (celle du responsable, jamais celle d'un élève), le launcher cherche la dernière release. Quand elle est plus récente que la sienne, il demande « Mettre à jour » : il la télécharge, vérifie son empreinte, la pose dans `app\<version>\` et change `current.txt`. La version d'avant reste ; « Relancer maintenant » rouvre le launcher sur la nouvelle.
+- **Par l'installateur** : ouvrir le `HorizonClubSetup.exe` de la nouvelle release dans le dossier du club. Le launcher et le jeu sont mis à jour, et `club.toml` est gardé. Le jeu d'avant reste dans `core\` : il peut être supprimé une fois que plus personne ne le joue.
+- **Depuis le launcher** : à son ouverture, si la session peut écrire dans `app\` (celle du responsable, jamais celle d'un élève), le launcher cherche la dernière release. Quand elle est plus récente que la sienne, il demande « Mettre à jour » : il la télécharge, vérifie son empreinte, la pose dans `app\<version>\` et change `current.txt`. La version d'avant reste ; « Relancer maintenant » rouvre le launcher sur la nouvelle. Le launcher seul : le jeu attend l'installateur.
 - **Sans fenêtre** : `admin\club-admin.exe update` fait la même chose depuis une ligne de commande (sur le serveur de fichiers, à la main ou par une tâche planifiée) ; `--check` dit seulement s'il y en a une plus récente.
 - **Revenir en arrière** : remettre l'ancien numéro de version dans `app\current.txt`.
 
 Un élève ne peut rien mettre à jour : sa session lit le partage seulement, et son launcher ne demande rien à Internet. Le téléchargement passe par le moteur de téléchargement du launcher (ses délais, ses reprises, les réglages de proxy de `HORIZON_DOWNLOAD_*`), sous une règle qui n'admet que les serveurs de GitHub (`horizon-addresses`), chaque redirection revérifiée. L'adresse de la release est `CLUB_RELEASES` dans ce même crate ; `HORIZON_CLUB_RELEASES` la remplace.
 
-Seul le launcher se met à jour ainsi : le cœur de jeu (`core\`) se dépose toujours avec `club-admin install-core`, et `club-admin.exe` se recopie à la main depuis la release.
+Un build qui n'est pas celui d'une release se pose toujours avec `club-admin install-core --from <dossier ou archive.zip>`, puis `club-admin prepare --tag <build>` et `club-admin set-version <build>`. `club-admin.exe` se recopie à la main depuis la release.
 
 ### Publier une nouvelle version
 
 1. Changer `version` dans `launcher/Cargo.toml` et committer : c'est le numéro que le launcher compare à celui de la release.
 2. Pousser le tag : `git tag -a v<version> -m "…" && git push origin v<version>`. Le tag est `v` suivi du numéro de `Cargo.toml`, sans quoi les launchers ne voient pas la mise à jour ; une *prerelease* ou un brouillon n'est jamais proposé.
-3. Le workflow `club release` (.github/workflows/club-release.yml) construit les trois programmes sur GitHub et les met, avec `SHA256SUMS.txt`, dans la release du tag ; seule la version la plus récente devient « latest ». S'il ne démarre pas tout seul (le jour de la création du dépôt, GitHub ne réagissait pas encore aux envois), le lancer à la main : `gh workflow run club-release.yml --ref v<version>`, puis suivre la page *Actions* du dépôt.
+3. Le workflow `club release` (.github/workflows/club-release.yml) construit le jeu (le même build que `club core` : de 35 à 80 minutes sur un poste prêté par GitHub), puis les trois programmes, et les met, avec `core.zip` et `SHA256SUMS.txt`, dans la release du tag ; seule la version la plus récente devient « latest ». S'il ne démarre pas tout seul (le jour de la création du dépôt, GitHub ne réagissait pas encore aux envois), le lancer à la main : `gh workflow run club-release.yml --ref v<version>`, puis suivre la page *Actions* du dépôt.
 
-Le jeu, lui, se construit avec le workflow `club core` (`gh workflow run club-core.yml --ref club`) : de 35 à 80 minutes sur un poste prêté par GitHub, en artefact à déposer dans `core\` avec `club-admin install-core`.
+Le workflow `club core` (`gh workflow run club-core.yml --ref club`) construit le même build à chaque changement du moteur sur `club`, en artefact gardé 14 jours : il sert à essayer un build sans faire de release.
 
-Sans le workflow, une release se fait à la main, avec les mêmes fichiers (c'est ce qu'ont fait les versions 0.3.0 et 0.3.1) : construire sous `RUSTFLAGS=-C target-feature=+crt-static` le launcher et `club-admin` (`cargo build --release --manifest-path launcher/Cargo.toml --bin HorizonClubLauncher --bin club-admin`) et l'amorce (`cd launcher/bootstrap && cargo build --release`) ; recopier `club-admin.exe` sous le nom `HorizonClubSetup.exe` ; écrire `SHA256SUMS.txt`, une ligne `<empreinte>  <nom du fichier>` par exécutable (`sha256sum HorizonClubLauncher.exe HorizonClub.exe club-admin.exe HorizonClubSetup.exe > SHA256SUMS.txt`) ; puis `gh release create v<version> --verify-tag --title <version> --notes-file <notes> --latest` avec ces cinq fichiers.
+Sans le workflow, une release se fait à la main, avec les mêmes fichiers : construire sous `RUSTFLAGS=-C target-feature=+crt-static` le jeu, le préparateur et le serveur, le launcher et `club-admin` (`cargo build --release --manifest-path launcher/Cargo.toml --bin HorizonClubLauncher --bin club-admin`) et l'amorce (`cd launcher/bootstrap && cargo build --release`) ; recopier `club-admin.exe` sous le nom `HorizonClubSetup.exe` ; faire de `core.zip` l'archive d'un seul dossier, le build (ses trois programmes, `research-lock.json`, `LICENSE`, `LICENSES\`, `dxcompiler.dll`, et les sources que le préparateur lit : `tools\`, `mods\horizon\src\test\java\`, `crates\horizon-prepare\`) ; écrire `SHA256SUMS.txt`, une ligne `<empreinte>  <nom du fichier>` par fichier (`sha256sum HorizonClubLauncher.exe HorizonClub.exe club-admin.exe HorizonClubSetup.exe core.zip > SHA256SUMS.txt`) ; puis `gh release create v<version> --verify-tag --title <version> --notes-file <notes> --latest` avec ces six fichiers.
 
 ## Points de vigilance
 
-- Aucun fichier Mojang n'entre dans le dépôt. Le responsable les prépare une fois avec `club-admin prepare`, depuis sa propre installation ou depuis Mojang.
+- Aucun fichier Mojang n'entre dans le dépôt ni dans une release. L'installateur les prend sur Mojang et les prépare une fois, sur l'ordinateur du responsable (`club-admin prepare --download`).
 - L'identifiant Azure d'Horizon est interdit aux forks. L'édition n'a pas de comptes : le point ne se pose pas.
 - Le verrouillage absolu est réseau : le pare-feu ou le proxy du collège, plus une règle Windows entrante TCP 25565-25575 pour les serveurs hébergés.
 - `horizon-data.bin` mémorise le chemin exact de son dossier : il doit être écrit sur le partage, par le chemin que voient les élèves. Un build posé avec `club-admin install-core` ou l'installateur n'emporte donc pas celui de son ancien dossier : il en reçoit un nouveau. Un dossier copé à la main garde l'ancien, que le jeu ignore : chaque démarrage lit alors ses 22 000 fichiers un par un, des minutes au lieu de quelques secondes (mesuré sur un même PC : 104 s contre 3 s). `club-admin check` le signale, et `club-admin data-file --tag <build>` le réécrit.
