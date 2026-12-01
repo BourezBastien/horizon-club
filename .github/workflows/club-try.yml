@@ -71,7 +71,10 @@ jobs:
           # Only to hand the programs over to the computer that tries them.
           retention-days: 3
       - name: The engine's tests of the game's data file
-        # The file every start reads first (crates/horizon-core): its tests, without building
+        # The file every start reads first (crates/horizon-core), and the resource layer that
+        # lists and stamps from it (crates/horizon-assets): their tests, without building
         # the game, which takes three quarters of an hour. Last, after the programs were handed
         # over: they are the launcher's own, which this does not change.
-        run: cargo test --locked -p horizon-core prepared_files
+        run: |
+          cargo test --locked -p horizon-core prepared_files
+          cargo test --locked -p horizon-assets resource_source

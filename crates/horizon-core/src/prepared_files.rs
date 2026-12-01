@@ -25,24 +25,36 @@
 //! of a start's 22,000 small reads is a round trip, ten times as long as on a
 //! disk; read once, the start takes as long as on one.
 //!
+//! A start also lists the folder (every kind of resource is asked for its
+//! files) and stamps each texture (a cache is kept while they are the same):
+//! both asked the disk for every folder and file again, about 88,000 requests
+//! to a file server for one start by a share's name. So the file names the
+//! files it leaves on the disk too (the sounds), each with no bytes and
+//! [`LEFT`] for its data offset: a listing of a folder under its folders is
+//! answered from the file ([`listed`]), and a file it gives is stamped by the
+//! file itself ([`PreparedFiles::fingerprint`]).
+//!
 //! Layout, little-endian, every part 8-aligned:
 //! - `HZDATA\0\0`, the version (u32), the file count (u32), the lengths (u64)
 //!   of the root's path, of `horizon-resources.json` and of the name pool;
-//! - (version 3) the root folder's identity: three numbers (u64 each), zeros
-//!   when the file system gives none;
+//! - (version 3 and later) the root folder's identity: three numbers (u64
+//!   each), zeros when the file system gives none;
 //! - the root's canonical path and the bytes of `horizon-resources.json`;
 //! - the entries, in name order: name offset (u32) and length (u32) in the
-//!   pool, data offset (u64, from the start of the file) and length (u64);
+//!   pool, data offset (u64, from the start of the file) and length (u64); a
+//!   file left on the disk (version 4 and later) has [`LEFT`] for its offset;
 //! - the name pool: `/`-separated paths from the root;
-//! - the files' bytes.
+//! - the files' bytes, those the file gives, in their order among the entries.
 use std::{
     fs::{self, File},
+    hash::{DefaultHasher, Hash, Hasher},
     io::{self, BufWriter, Read, Seek, Write},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicUsize, Ordering},
     },
+    time::SystemTime,
 };
 
 /// The file, in the prepared folder's root.
@@ -53,14 +65,19 @@ const SOURCE: &str = "horizon-resources.json";
 /// structure templates world generation loads one by one.
 const FOLDERS: [&str; 3] = ["data", "assets", "worldgen/structure"];
 const MAGIC: [u8; 8] = *b"HZDATA\0\0";
+/// 4: the file names the files it leaves on the disk too ([`LEFT`]).
+const VERSION: u32 = 4;
 /// 3: the root folder's identity joined its path ([`Folder`]).
-const VERSION: u32 = 3;
+const VERSION_IDENTITY: u32 = 3;
 /// A file of version 2 (`worldgen/structure` in, the root's path alone) is read as well.
 const VERSION_PATH: u32 = 2;
 const HEADER: usize = 40;
 /// What version 3 adds after the header: the root folder's identity, three numbers.
 const IDENTITY: usize = 24;
 const ENTRY: usize = 24;
+/// The data offset of an entry naming a file the folder keeps (a sound): the
+/// file says the file is there, and gives nothing for it.
+const LEFT: u64 = u64::MAX;
 
 /// Whether `name` (from the root) is a file this holds: under its folders,
 /// and not a sound (hundreds of MB, read one at a time while playing).
@@ -166,6 +183,10 @@ pub struct PreparedFiles {
     whole: Option<Vec<u8>>,
     names: Box<str>,
     entries: Box<[Entry]>,
+    /// The file's own length and last write: what the files it gives are stamped by.
+    own: (u64, Option<SystemTime>),
+    /// Whether the file names the files it leaves on the disk too ([`PreparedFiles::listed`]).
+    lists_left: bool,
 }
 
 impl PreparedFiles {
@@ -184,6 +205,9 @@ impl PreparedFiles {
             .binary_search_by(|e| self.name(e).cmp(name))
             .ok()?;
         let (offset, len) = self.entries[i].data;
+        if offset == LEFT {
+            return None;
+        }
         let mut bytes = vec![0; len.min(max) as usize];
         if let Some(whole) = &self.whole {
             let at = offset as usize;
@@ -211,6 +235,31 @@ impl PreparedFiles {
             .collect();
         (!names.is_empty()).then_some(names)
     }
+    /// What [`Self::list`] holds, with the files the folder keeps, when the file names
+    /// those too: a folder's whole listing, without asking the disk for it. `None` when
+    /// it doesn't, or has nothing under `dir` (walk the folder).
+    pub fn listed(&self, dir: &str) -> Option<Vec<String>> {
+        if !self.lists_left {
+            return None;
+        }
+        let names = self.list(dir)?;
+        Some(names.into_iter().map(str::to_owned).collect())
+    }
+    /// What a cache made of `name`'s bytes is keyed to: the name, its length and the
+    /// stamp of this file, so that the cache holds while the file gives the same. `None`
+    /// for a file the folder gives.
+    pub fn fingerprint(&self, name: &str) -> Option<u64> {
+        let i = self
+            .entries
+            .binary_search_by(|e| self.name(e).cmp(name))
+            .ok()?;
+        let (offset, len) = self.entries[i].data;
+        (offset != LEFT).then(|| {
+            let mut hash = DefaultHasher::new();
+            (name, len, self.own).hash(&mut hash);
+            hash.finish()
+        })
+    }
     /// `root`'s file, read whole when the folder is on another computer.
     fn open(root: &Path) -> io::Result<Option<Self>> {
         let read_whole =
@@ -226,7 +275,8 @@ impl PreparedFiles {
             return Ok(None);
         }
         let mut file = File::open(&path)?;
-        let size = file.metadata()?.len();
+        let meta = file.metadata()?;
+        let size = meta.len();
         let mut header = [0; HEADER];
         file.read_exact(&mut header)?;
         let u32_at = |at: usize| u32::from_le_bytes(header[at..at + 4].try_into().unwrap());
@@ -235,9 +285,10 @@ impl PreparedFiles {
             return Ok(None);
         }
         // After the header: version 3 names its root's folder before its path.
-        let identity_len = match u32_at(8) {
-            VERSION => IDENTITY as u64,
-            VERSION_PATH => 0,
+        let (identity_len, lists_left) = match u32_at(8) {
+            VERSION => (IDENTITY as u64, true),
+            VERSION_IDENTITY => (IDENTITY as u64, false),
+            VERSION_PATH => (0, false),
             _ => return Ok(None),
         };
         let (count, root_len, source_len, pool_len) =
@@ -296,17 +347,20 @@ impl PreparedFiles {
             whole: None,
             names: names.into(),
             entries,
+            own: (size, meta.modified().ok()),
+            lists_left,
         };
-        // Every name in the pool, in strict order; every file's bytes inside the file.
+        // Every name in the pool, in strict order; every file's bytes inside the
+        // file (a file left on the disk has none).
         let mut last: Option<&str> = None;
         for e in files.entries.iter() {
             let (at, len) = (e.name.0 as usize, e.name.1 as usize);
             let name = files.names.get(at..at + len);
-            let in_file = e
-                .data
-                .0
-                .checked_add(e.data.1)
-                .is_some_and(|end| end <= size);
+            let in_file = e.data.0 == LEFT
+                || e.data
+                    .0
+                    .checked_add(e.data.1)
+                    .is_some_and(|end| end <= size);
             if name.is_none_or(|n| last.is_some_and(|l| l >= n)) || !in_file {
                 return Ok(None);
             }
@@ -388,6 +442,21 @@ pub fn files_under(dir: &Path) -> Option<Vec<String>> {
     )
 }
 
+/// The files under `dir` and its subfolders, named from the root, when a data file
+/// that names what it leaves on the disk holds that folder: the folder's whole
+/// listing, without the disk. `None` otherwise (walk the folder).
+pub fn listed(dir: &Path) -> Option<Vec<String>> {
+    let (files, rel) = find(dir)?;
+    files.listed(&rel)
+}
+
+/// The stamp of `path` in its prepared root's data file
+/// ([`PreparedFiles::fingerprint`]): `None` when no file holds it.
+pub fn fingerprint(path: &Path) -> Option<u64> {
+    let (files, rel) = find(path)?;
+    files.fingerprint(&rel)
+}
+
 /// At most the first `max` bytes of `path`, from where [`read`] takes them:
 /// a header, without reading the whole file.
 pub fn read_head(path: &Path, max: u64) -> io::Result<Vec<u8>> {
@@ -456,12 +525,19 @@ pub fn write_with_readers(root: &Path, readers: usize) -> io::Result<()> {
         write_padded(&mut out, &source)?;
         let (mut name_at, mut data_at) = (0u32, data_start);
         for (name, _, len) in &files {
+            // A file the folder keeps (a sound) is named, with no bytes of its own.
+            let data = if holds_file(name) {
+                let at = data_at;
+                data_at += len;
+                at
+            } else {
+                LEFT
+            };
             out.write_all(&name_at.to_le_bytes())?;
             out.write_all(&(name.len() as u32).to_le_bytes())?;
-            out.write_all(&data_at.to_le_bytes())?;
+            out.write_all(&data.to_le_bytes())?;
             out.write_all(&len.to_le_bytes())?;
             name_at += name.len() as u32;
-            data_at += len;
         }
         write_padded(
             &mut out,
@@ -471,7 +547,12 @@ pub fn write_with_readers(root: &Path, readers: usize) -> io::Result<()> {
                 .collect::<Vec<_>>()
                 .as_slice(),
         )?;
-        for batch in files.chunks(READ_BATCH) {
+        // The bytes of the files the file gives, in their order among all the files.
+        let given: Vec<&(String, PathBuf, u64)> = files
+            .iter()
+            .filter(|(name, _, _)| holds_file(name))
+            .collect();
+        for batch in given.chunks(READ_BATCH) {
             for bytes in read_listed(batch, readers)? {
                 out.write_all(&bytes)?;
             }
@@ -491,9 +572,9 @@ pub fn write_with_readers(root: &Path, readers: usize) -> io::Result<()> {
 const READ_BATCH: usize = 512;
 
 /// `files`' bytes in their order, read on `readers` threads.
-fn read_listed(files: &[(String, PathBuf, u64)], readers: usize) -> io::Result<Vec<Vec<u8>>> {
+fn read_listed(files: &[&(String, PathBuf, u64)], readers: usize) -> io::Result<Vec<Vec<u8>>> {
     if readers <= 1 {
-        return files.iter().map(read_listed_file).collect();
+        return files.iter().map(|file| read_listed_file(file)).collect();
     }
     let next = AtomicUsize::new(0);
     std::thread::scope(|scope| {
@@ -549,8 +630,8 @@ fn remove_abandoned(root: &Path) {
     }
 }
 
-/// The files under `dir` (named `name` from the root) this holds, with their
-/// paths and sizes.
+/// The files under `dir` (named `name` from the root), with their paths and sizes:
+/// those the file gives and those it leaves on the disk.
 fn walk(dir: &Path, name: &str, out: &mut Vec<(String, PathBuf, u64)>) -> io::Result<()> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
@@ -568,7 +649,7 @@ fn walk(dir: &Path, name: &str, out: &mut Vec<(String, PathBuf, u64)>) -> io::Re
         let meta = fs::metadata(&path)?;
         if meta.is_dir() {
             walk(&path, &child, out)?;
-        } else if holds_file(&child) {
+        } else {
             out.push((child, path, meta.len()));
         }
     }
@@ -677,7 +758,8 @@ mod tests {
     fn a_reader_error_stops_the_write() {
         let root = root("reader-error");
         let gone = root.join("gone");
-        let listed = [("gone".to_owned(), gone, 1)];
+        let listed = ("gone".to_owned(), gone, 1);
+        let listed = [&listed];
         assert!(read_listed(&listed, 1).is_err());
         assert!(read_listed(&listed, 4).is_err());
         fs::remove_dir_all(&root).unwrap();
@@ -706,6 +788,11 @@ mod tests {
                 .read("assets/minecraft/sounds/ambient/cave1.ogg")
                 .is_none()
         );
+        // Named all the same, so that the folder is listed without the disk.
+        assert_eq!(
+            files.listed("assets/minecraft/sounds"),
+            Some(vec!["assets/minecraft/sounds/ambient/cave1.ogg".to_owned()])
+        );
         assert!(files.read("facts.json").is_none());
         assert!(files.read("worldgen/biomes.json").is_none());
         assert_eq!(
@@ -726,6 +813,63 @@ mod tests {
         // `recipe` is not a prefix of `recipes`.
         assert!(files.list("data/minecraft/recipes").is_none());
         assert!(files.list("worldgen").is_none());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// A folder is listed from the file, sounds with the rest, and a file the file
+    /// gives is stamped by the file: nothing of it asked of the disk. A file of
+    /// version 3 names no sound and stamps nothing.
+    #[test]
+    fn a_folder_is_listed_and_its_files_stamped_by_the_file() {
+        let root = root("listed");
+        write(&root).unwrap();
+        let files = PreparedFiles::open(&root).unwrap().unwrap();
+        assert_eq!(
+            files.listed("assets"),
+            Some(vec![
+                "assets/minecraft/sounds/ambient/cave1.ogg".to_owned(),
+                "assets/minecraft/textures/block/stone.png".to_owned(),
+            ])
+        );
+        assert!(files.listed("facts.json").is_none());
+        assert_eq!(
+            listed(&root.join("assets/minecraft/sounds")),
+            Some(vec!["assets/minecraft/sounds/ambient/cave1.ogg".to_owned()])
+        );
+        let texture = "assets/minecraft/textures/block/stone.png";
+        let stamp = fingerprint(&root.join(texture)).unwrap();
+        assert_eq!(files.fingerprint(texture), Some(stamp));
+        assert!(
+            files
+                .fingerprint("assets/minecraft/sounds/ambient/cave1.ogg")
+                .is_none()
+        );
+        // Changed on the folder since, it is still what the file gives, and stamped the same.
+        fs::write(root.join(texture), b"changed on the disk").unwrap();
+        assert_eq!(read(&root.join(texture)).unwrap(), b"\x89PNG...");
+        assert_eq!(fingerprint(&root.join(texture)), Some(stamp));
+        // Written again, the file gives the new bytes, under another stamp.
+        write(&root).unwrap();
+        let again = PreparedFiles::open(&root).unwrap().unwrap();
+        assert_eq!(
+            again.read(texture).unwrap().unwrap(),
+            b"changed on the disk"
+        );
+        assert_ne!(again.fingerprint(texture), Some(stamp));
+        // A file of version 3: read for its folder, naming nothing it leaves.
+        let file = root.join(FILE_NAME);
+        let mut old = fs::read(&file).unwrap();
+        old[8..12].copy_from_slice(&VERSION_IDENTITY.to_le_bytes());
+        fs::write(&file, &old).unwrap();
+        let old = PreparedFiles::open(&root)
+            .unwrap()
+            .expect("a file of version 3");
+        assert_eq!(old.read(texture).unwrap().unwrap(), b"changed on the disk");
+        assert!(old.listed("assets").is_none());
+        assert!(
+            old.read("assets/minecraft/sounds/ambient/cave1.ogg")
+                .is_none()
+        );
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -883,7 +1027,13 @@ mod tests {
         for i in 0..count {
             let at = first + i * ENTRY;
             old.extend_from_slice(&bytes[at..at + 8]);
-            old.extend_from_slice(&(word(at + 8) - IDENTITY as u64).to_le_bytes());
+            let data = word(at + 8);
+            let data = if data == LEFT {
+                data
+            } else {
+                data - IDENTITY as u64
+            };
+            old.extend_from_slice(&data.to_le_bytes());
             old.extend_from_slice(&bytes[at + 16..at + ENTRY]);
         }
         old.extend_from_slice(&bytes[first + count * ENTRY..]);

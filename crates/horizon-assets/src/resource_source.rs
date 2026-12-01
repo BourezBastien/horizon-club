@@ -245,6 +245,12 @@ fn prefix_inside(prefix: &str) -> bool {
 }
 
 fn walk(root: &Path, dir: &Path, out: &mut Vec<String>, active: &mut BTreeSet<PathBuf>) {
+    // A folder a prepared root's data file lists whole is listed from it: on a
+    // share, each folder and file asked of the disk is a round trip.
+    if let Some(names) = horizon_core::prepared_files::listed(dir) {
+        out.extend(names);
+        return;
+    }
     let Ok(canonical) = fs::canonicalize(dir) else {
         return;
     };
@@ -645,7 +651,11 @@ impl ResourceSource {
     fn file_fingerprint(&self, name: &str, archives: &mut HashMap<usize, u64>) -> Option<u64> {
         match self.0.as_ref() {
             Storage::Directory(root, _) => {
-                metadata_fingerprint(&fs::metadata(root.join(name)).ok()?).ok()
+                let path = root.join(name);
+                // A file the root's data file gives is stamped by it: on a share, each
+                // stamp asked of the disk is a round trip, and a start asks for thousands.
+                horizon_core::prepared_files::fingerprint(&path)
+                    .or_else(|| metadata_fingerprint(&fs::metadata(path).ok()?).ok())
             }
             #[cfg(not(target_arch = "wasm32"))]
             Storage::Archive(archive) => {
@@ -951,6 +961,51 @@ mod tests {
                 .list("assets/demo/sounds/")
                 .contains(&sound.to_owned())
         );
+    }
+
+    /// A folder a prepared root's data file lists whole is listed from it, and a
+    /// file it gives is stamped by it: the disk is asked for none of them.
+    #[test]
+    fn a_prepared_folder_is_listed_and_stamped_from_its_file() {
+        let fixture = Fixture::new();
+        fs::write(fixture.0.join("horizon-resources.json"), b"{}").unwrap();
+        let held: &[(&str, &[u8])] = &[
+            ("assets/demo/textures/image.png", b"image"),
+            ("assets/demo/sounds/sound.ogg", b"sound"),
+            ("assets/demo/models/item.json", b"{}"),
+        ];
+        for (name, bytes) in held {
+            let path = fixture.0.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, bytes).unwrap();
+        }
+        horizon_core::prepared_files::write(&fixture.0).unwrap();
+        let source = ResourceSource::directory(fixture.0.clone());
+        assert_eq!(
+            source.list("assets/demo/"),
+            [
+                "assets/demo/models/item.json",
+                "assets/demo/sounds/sound.ogg",
+                "assets/demo/textures/image.png"
+            ]
+        );
+        let stamp = source.fingerprint_under("assets", &["textures"]).unwrap();
+        // Gone from the disk, it is still listed and read from the file, and stamped the same.
+        fs::remove_file(fixture.0.join("assets/demo/textures/image.png")).unwrap();
+        assert_eq!(
+            source.list_under("assets", &["textures"]),
+            ["assets/demo/textures/image.png"]
+        );
+        assert_eq!(
+            source.read("assets/demo/textures/image.png").unwrap(),
+            b"image"
+        );
+        assert_eq!(
+            source.fingerprint_under("assets", &["textures"]),
+            Some(stamp)
+        );
+        // The sound is the folder's: gone with it.
+        assert!(!source.contains("assets/demo/sounds/sound.ogg"));
     }
 
     #[test]
