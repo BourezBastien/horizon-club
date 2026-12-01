@@ -37,7 +37,7 @@
 //! - the files' bytes.
 use std::{
     fs::{self, File},
-    io::{self, BufWriter, Read, Write},
+    io::{self, BufWriter, Read, Seek, Write},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, PoisonError,
@@ -187,7 +187,8 @@ impl PreparedFiles {
         let mut bytes = vec![0; len.min(max) as usize];
         if let Some(whole) = &self.whole {
             let at = offset as usize;
-            bytes.copy_from_slice(&whole[at..at + bytes.len()]);
+            let end = at + bytes.len();
+            bytes.copy_from_slice(&whole[at..end]);
             return Some(Ok(bytes));
         }
         Some(read_at(&self.file, &mut bytes, offset).map(|()| bytes))
@@ -604,7 +605,6 @@ fn read_at(file: &File, mut buf: &mut [u8], mut offset: u64) -> io::Result<()> {
 }
 #[cfg(not(any(unix, windows)))]
 fn read_at(file: &File, buf: &mut [u8], offset: u64) -> io::Result<()> {
-    use std::io::Seek;
     static LOCK: Mutex<()> = Mutex::new(());
     let _held = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
     let mut file = file;
