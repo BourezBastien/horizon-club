@@ -288,6 +288,21 @@ fn join() -> Result<(), String> {
     command.arg("--server").arg(&address).arg("--offscreen");
     let (tx, lines) = mpsc::channel();
     let game = backend::spawn(backend::prepare_command(command)?, tx)?;
+    // The game is stopped however this ends: kept out, it stays on the server's refusal, and
+    // holds its slot's program.
+    let stayed = stayed(&lines, clock, &player, &address);
+    game.kill();
+    let _ = game.child.lock().unwrap().wait();
+    stayed
+}
+
+/// Waits until the game has been in the server for a while: what it saw, or why it never did.
+fn stayed(
+    lines: &mpsc::Receiver<backend::Msg>,
+    clock: Instant,
+    player: &str,
+    address: &str,
+) -> Result<(), String> {
     let mut inside: Option<Instant> = None;
     let mut gone = false;
     while inside.as_ref().is_none_or(|at| at.elapsed() < STAY) {
@@ -327,7 +342,5 @@ fn join() -> Result<(), String> {
         }
         std::thread::sleep(Duration::from_millis(500));
     }
-    game.kill();
-    let _ = game.child.lock().unwrap().wait();
     Ok(())
 }
