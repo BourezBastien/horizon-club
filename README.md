@@ -7,7 +7,7 @@
 - **Une fenêtre, un bouton Jouer.** Le nom du joueur vient de la session Windows de l'élève.
 - **Le réseau du club seulement.** Les élèves rejoignent les serveurs que le responsable inscrit dans `club.toml`, et ceux que d'autres élèves hébergent sur le réseau local.
 - **Héberger un serveur en quelques clics** depuis la page Serveurs : le créer (survie, créatif, aventure), le démarrer, dire qui peut entrer, changer ses réglages, le sauvegarder, supprimer une sauvegarde ou ouvrir son dossier.
-- **Des amis, sans taper de nom.** Qui peut entrer dans un serveur se choisit sur des cartes : une par ami, une par élève qui a son launcher ouvert. Chaque nouveau serveur laisse entrer les amis dès sa création, et la barre latérale garde les serveurs des amis et ceux où l'élève a joué.
+- **Un serveur ouvert à tout le club.** Dès sa création, un serveur hébergé depuis la page Serveurs peut être rejoint par tous les élèves ; son créateur, qui en est l'opérateur, peut le réserver à lui et à ses amis, qu'il choisit sur des cartes : une par ami, une par élève qui a son launcher ouvert. La barre latérale garde les serveurs des amis et ceux où l'élève a joué.
 - **Installé en deux gestes.** Un programme, ouvert dans le dossier partagé, s'occupe de tout ; un fichier, `HorizonClub.exe`, se copie sur le bureau de chaque poste. Les mondes et les réglages d'un élève restent sur son poste.
 - **Mis à jour au même endroit.** Le launcher vit en un seul exemplaire sur le partage : une mise à jour là-bas, et chaque poste a la nouvelle version à son ouverture suivante.
 
@@ -41,7 +41,7 @@ Il est à la racine du dossier du club, et il porte en lui l'adresse de ce dossi
 
 Sur chaque poste, l'ouvrir une fois avec un compte administrateur. Il demande s'il doit régler le poste, puis Windows demande une confirmation ; il règle alors le pare-feu pour les serveurs hébergés depuis la page Serveurs, et se pose sur le bureau de tous les comptes du poste. Une seule fois par poste. Avec un compte élève, rien n'est demandé.
 
-Un élève l'ouvre : son nom vient de sa session Windows, il n'a aucun compte à créer, et il joue. Sur un poste où personne ne l'a encore ouvert avec un compte administrateur, le jeu marche ; seuls les serveurs hébergés depuis ce poste ne sont pas joignables par les autres élèves.
+Un élève l'ouvre : son nom vient de sa session Windows, il n'a aucun compte à créer, et il joue. Tant que personne n'a ouvert le programme avec un compte administrateur sur un poste, le jeu y marche, mais les serveurs hébergés depuis ce poste sont « Hors ligne » pour tous les autres : le pare-feu de Windows les bloque.
 
 ### Mettre à jour
 
@@ -55,6 +55,9 @@ Une seule fois, dans le dossier du club : télécharger le nouveau `HorizonClubS
 - `admin\club-admin.exe check` dit toujours où en est le dossier du club, et quoi lancer.
 - Un `HorizonClub.exe` copié sur un poste ne trouve pas le club : `check` dit si celui de la racine porte l'adresse du dossier. Rouvrir l'installateur dans le dossier réécrit cette adresse, et il faut alors recopier le fichier.
 - L'installateur finit en jaune, « les fichiers du jeu n'ont pas pu être préparés » : rouvrir le programme reprend là où il s'est arrêté. La ligne rouge dit pourquoi. Un dossier ouvert par `\\localhost\…` ne peut pas être préparé (Java n'y lit pas les fichiers du jeu) : ouvrir le partage par son vrai nom, `\\serveur\Horizon`.
+- Le jeu ou un serveur met des minutes à démarrer (la page « Mojang Studios » reste longtemps) : le jeu n'arrive pas à lire son fichier unique, `horizon-data.bin`, et ouvre 22 000 fichiers sur le réseau à la place. `check` le dit. Rouvrir l'installateur dans le dossier du club, par le réseau, réécrit ce fichier.
+- Les serveurs des autres élèves sont « Hors ligne » et « Rejoindre » ne fait rien : c'est le pare-feu du poste qui les héberge. Y ouvrir `HorizonClub.exe` une fois avec un compte administrateur (geste 2). Le créateur d'un serveur entre toujours chez lui, même bloqué : son cas ne dit rien.
+- Un serveur hébergé n'apparaît pas chez les autres : il n'est annoncé que pendant qu'il tourne, et l'onglet Multijoueur se rafraîchit toutes les 5 secondes, à son ouverture aussi.
 - Un launcher qui plante laisse un rapport dans `%LOCALAPPDATA%\HorizonClub\launcher\crash-reports\`.
 
 ### Les fichiers d'une release

@@ -108,12 +108,17 @@ prepares and never updates anything.
 
 `servers.dat` (vanilla's format, `server_list.rs`) is rewritten before every Play and whenever
 the Multiplayer tab refreshes: the `[[servers]]` of `club.toml`, then the hosted servers found in
-`<root>\online\` whose announcement is under 45 seconds old. An entry accepts no server resource
+`<root>\online\` whose announcement is still being written. A launcher judges that by its own
+clock (`online::Watch`): the computers of a club do not share one, and by theirs a server hosted
+on a computer whose clock ran 45 seconds behind never showed, while one whose clock ran ahead
+showed for ever (the first club, 2026-12-01). The tab asks again when it is opened, then every 5
+seconds while it shows. An entry accepts no server resource
 pack (`acceptTextures: false`). The Multiplayer tab lists the same entries with their status and
 offers Join; there is no Add, no Remove.
 
 Announcement, written by the launcher that hosts (section 7) every 10 seconds while the server
-runs and deleted when it stops: `online\<COMPUTERNAME>.json`:
+runs and deleted when it stops: `online\<COMPUTERNAME>.json` (`at` is kept for whoever reads the
+file by hand; the launchers count from the changes of the file):
 
 ```json
 {"name": "Monde de Jdupont", "owner": "Jdupont", "host": "192.168.10.42", "port": 25565, "at": 1763800000}
@@ -152,8 +157,10 @@ Kept as it works today, with these changes:
 - the page exists only when `hosting.enabled` is true;
 - who may join is picked from cards, never typed: one for each friend and one for each student
   whose launcher is open now. A card's switch makes a friend (`friends.json` in the student's
-  launcher folder), and every server the student creates lets their friends in from the start,
-  the student being the operator. The Players tab has the same cards, with the buttons that
+  launcher folder). A server the student creates is open to the whole club from the start, the
+  student being its operator; its Settings tab can make it the student's and their friends'
+  alone. (Changed on 2026-12-01, after the first club: a new server was friends-only, and nobody
+  else could enter.) The Players tab has the same cards, with the buttons that
   make an operator, let in, remove, kick and ban;
 - the server's folder is never shown nor opened from the window: the lists say its mode, how
   many players it takes and how many backups it holds, and a game that did not start shows its
