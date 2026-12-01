@@ -889,16 +889,20 @@ mod tests {
         old.extend_from_slice(&bytes[first + count * ENTRY..]);
         old[8..12].copy_from_slice(&VERSION_PATH.to_le_bytes());
         fs::write(root.join(FILE_NAME), &old).unwrap();
-        let named = PreparedFiles::open(&root)
-            .unwrap()
-            .expect("the name it was written with");
-        assert_eq!(
-            named
-                .read("data/minecraft/recipe/stick.json")
+        // Let go of the file before the folder is renamed: Windows refuses a
+        // folder with a file of it open.
+        {
+            let named = PreparedFiles::open(&root)
                 .unwrap()
-                .unwrap(),
-            b"{\"stick\":1}"
-        );
+                .expect("the name it was written with");
+            assert_eq!(
+                named
+                    .read("data/minecraft/recipe/stick.json")
+                    .unwrap()
+                    .unwrap(),
+                b"{\"stick\":1}"
+            );
+        }
         let elsewhere = renamed(&root, "version-2-elsewhere");
         assert!(
             PreparedFiles::open(&elsewhere).unwrap().is_none(),
