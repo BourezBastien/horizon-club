@@ -864,15 +864,33 @@ mod tests {
     fn a_file_of_version_2_is_read_by_its_path_alone() {
         let root = root("version-2");
         write(&root).unwrap();
+        // The file as writers before 0.6.0 left it: no identity after the
+        // header, and every file 24 bytes nearer.
         let bytes = fs::read(root.join(FILE_NAME)).unwrap();
+        let word = |at: usize| u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
+        let count = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+        let first = HEADER + IDENTITY + pad(word(16)) as usize + pad(word(24)) as usize;
         let mut old = Vec::with_capacity(bytes.len() - IDENTITY);
         old.extend_from_slice(&bytes[..HEADER]);
-        old.extend_from_slice(&bytes[HEADER + IDENTITY..]);
+        old.extend_from_slice(&bytes[HEADER + IDENTITY..first]);
+        for i in 0..count {
+            let at = first + i * ENTRY;
+            old.extend_from_slice(&bytes[at..at + 8]);
+            old.extend_from_slice(&(word(at + 8) - IDENTITY as u64).to_le_bytes());
+            old.extend_from_slice(&bytes[at + 16..at + ENTRY]);
+        }
+        old.extend_from_slice(&bytes[first + count * ENTRY..]);
         old[8..12].copy_from_slice(&VERSION_PATH.to_le_bytes());
         fs::write(root.join(FILE_NAME), &old).unwrap();
-        assert!(
-            PreparedFiles::open(&root).unwrap().is_some(),
-            "the name it was written with"
+        let named = PreparedFiles::open(&root)
+            .unwrap()
+            .expect("the name it was written with");
+        assert_eq!(
+            named
+                .read("data/minecraft/recipe/stick.json")
+                .unwrap()
+                .unwrap(),
+            b"{\"stick\":1}"
         );
         let elsewhere = renamed(&root, "version-2-elsewhere");
         assert!(
