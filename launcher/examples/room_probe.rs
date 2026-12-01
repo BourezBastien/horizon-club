@@ -73,8 +73,10 @@ fn host(name: &str) -> Result<(), String> {
     let player = player()?;
     let config = config::Config::read(&club::root()).map_err(|e| e.to_string())?;
     let tag = build()?;
-    let mut spec = servers::NewServer::default();
-    spec.name = name.to_owned();
+    let spec = servers::NewServer {
+        name: name.to_owned(),
+        ..Default::default()
+    };
     let clock = Instant::now();
     let entry = servers::create(&spec, &tag, &config.hosting, &|line| {
         println!("host: {line}")
@@ -86,9 +88,16 @@ fn host(name: &str) -> Result<(), String> {
         !spec.friends_only
     );
     let port = servers::port_of(&entry.dir).ok_or("the server's port")?;
+    // With `HORIZON_TEST_LOOPBACK=1` the server listens on this computer alone
+    // (`servers::free_port`), and says so.
+    let host = if std::env::var_os("HORIZON_TEST_LOOPBACK").is_some_and(|set| set == "1") {
+        "127.0.0.1".parse().ok()
+    } else {
+        servers::lan_address()
+    };
     let address = format!(
         "{}:{port}",
-        servers::lan_address().ok_or("this computer's address on the network")?
+        host.ok_or("this computer's address on the network")?
     );
     // Started as the window starts it: on a thread, since the supervisor takes its time.
     let (for_start, dir) = (tag.clone(), entry.dir.clone());
@@ -125,17 +134,17 @@ fn host(name: &str) -> Result<(), String> {
         // Announced while it runs, as the window does every ten seconds.
         if up.is_some() && announced.elapsed() >= Duration::from_secs(10) {
             announced = Instant::now();
-            online::write(
-                &club::online_dir(),
-                &online::Announcement {
-                    name: entry.name.clone(),
-                    owner: player.clone(),
-                    host: address.split(':').next().unwrap_or_default().to_owned(),
-                    port,
-                    at: server_list::now(),
-                },
-            )
-            .map_err(|why| format!("the announcement: {why}"))?;
+            let announcement = online::Announcement {
+                name: entry.name.clone(),
+                owner: player.clone(),
+                host: address.split(':').next().unwrap_or_default().to_owned(),
+                port,
+                at: server_list::now(),
+            };
+            // Said and gone on: the other student then says that nothing is announced.
+            if let Err(why) = online::write(&club::online_dir(), &announcement) {
+                println!("the announcement: {why}");
+            }
         }
         std::thread::sleep(Duration::from_millis(500));
     }
