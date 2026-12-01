@@ -840,7 +840,14 @@ mod tests {
             "assets/minecraft/textures/block/stone.png",
             "worldgen/structure/minecraft/fossil/spine_1.nbt",
         ] {
-            assert_eq!(whole.read(name), pieces.read(name), "{name}");
+            // An error told as text: two errors of a kind compare no further than that.
+            let read = |files: &PreparedFiles| {
+                files
+                    .read(name)
+                    .map(|read| read.map_err(|error| error.to_string()))
+            };
+            assert_eq!(read(&whole), read(&pieces), "{name}");
+            assert_eq!(read(&pieces), Some(Ok(fs::read(root.join(name)).unwrap())));
         }
         assert_eq!(
             whole
