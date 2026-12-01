@@ -21,6 +21,10 @@
 //! identity too ([`Folder`]), and a reader that finds the same folder uses the
 //! file. A file of version 2 keeps its path alone, byte for byte.
 //!
+//! From another computer, the file is read whole at its opening: there each
+//! of a start's 22,000 small reads is a round trip, ten times as long as on a
+//! disk; read once, the start takes as long as on one.
+//!
 //! Layout, little-endian, every part 8-aligned:
 //! - `HZDATA\0\0`, the version (u32), the file count (u32), the lengths (u64)
 //!   of the root's path, of `horizon-resources.json` and of the name pool;
@@ -132,19 +136,34 @@ fn folder_of(_root: &Path) -> Option<Folder> {
     None
 }
 
-/// Whether a file was written for `root`: for its folder, found again whatever
-/// its name; else for its name alone (a file of version 2, a folder whose file
-/// system gives no identity).
-fn written_for(folder: Folder, path: &[u8], root: &Path) -> io::Result<bool> {
-    if Folder::of(root).is_some_and(|now| now == folder) {
-        return Ok(true);
+/// Whether a file was written for the folder at `canonical`: for its folder,
+/// found again whatever its name; else for its name alone (a file of version
+/// 2, a folder whose file system gives no identity).
+fn written_for(folder: Folder, path: &[u8], canonical: &Path) -> bool {
+    if Folder::of(canonical).is_some_and(|now| now == folder) {
+        return true;
     }
-    Ok(path == fs::canonicalize(root)?.as_os_str().as_encoded_bytes())
+    path == canonical.as_os_str().as_encoded_bytes()
 }
+
+/// Whether a canonical path names a folder of another computer: Windows
+/// spells a network share's `\\?\UNC\…`. A disk's is `\\?\C:\…`.
+fn on_another_computer(canonical: &Path) -> bool {
+    canonical
+        .as_os_str()
+        .as_encoded_bytes()
+        .starts_with(br"\\?\UNC\")
+}
+
+/// The most read whole ([`PreparedFiles::whole`]).
+const WHOLE_MOST: u64 = 1 << 30;
 
 /// An open `horizon-data.bin`.
 pub struct PreparedFiles {
     file: File,
+    /// The file's bytes when they were read whole: from another computer,
+    /// where each of a start's 22,000 small reads is a round trip.
+    whole: Option<Vec<u8>>,
     names: Box<str>,
     entries: Box<[Entry]>,
 }
@@ -166,6 +185,11 @@ impl PreparedFiles {
             .ok()?;
         let (offset, len) = self.entries[i].data;
         let mut bytes = vec![0; len.min(max) as usize];
+        if let Some(whole) = &self.whole {
+            let at = offset as usize;
+            bytes.copy_from_slice(&whole[at..at + bytes.len()]);
+            return Some(Ok(bytes));
+        }
         Some(read_at(&self.file, &mut bytes, offset).map(|()| bytes))
     }
     /// The files under `dir` (`/`-separated, from the root) and its
@@ -186,7 +210,15 @@ impl PreparedFiles {
             .collect();
         (!names.is_empty()).then_some(names)
     }
+    /// `root`'s file, read whole when the folder is on another computer.
     fn open(root: &Path) -> io::Result<Option<Self>> {
+        let read_whole =
+            fs::canonicalize(root).is_ok_and(|canonical| on_another_computer(&canonical));
+        Self::open_as(root, read_whole)
+    }
+
+    /// [`Self::open`], the file read whole when `read_whole`.
+    fn open_as(root: &Path, read_whole: bool) -> io::Result<Option<Self>> {
         let path = root.join(FILE_NAME);
         // A mirror's link to another root's file.
         if fs::symlink_metadata(&path)?.file_type().is_symlink() {
@@ -230,8 +262,12 @@ impl PreparedFiles {
         let (written_root, rest) = rest.split_at(pad(root_len) as usize);
         let (source, rest) = rest.split_at(pad(source_len) as usize);
         let (raw_entries, pool) = rest.split_at(index_len as usize);
-        if !written_for(written_folder, &written_root[..root_len as usize], root)?
-            || source[..source_len as usize] != *fs::read(root.join(SOURCE))?
+        let canonical = fs::canonicalize(root)?;
+        if !written_for(
+            written_folder,
+            &written_root[..root_len as usize],
+            &canonical,
+        ) || source[..source_len as usize] != *fs::read(root.join(SOURCE))?
         {
             return Ok(None);
         }
@@ -254,8 +290,9 @@ impl PreparedFiles {
                 }
             })
             .collect();
-        let files = Self {
+        let mut files = Self {
             file,
+            whole: None,
             names: names.into(),
             entries,
         };
@@ -273,6 +310,14 @@ impl PreparedFiles {
                 return Ok(None);
             }
             last = name;
+        }
+        // From another computer, read whole, one request: a start makes about
+        // 22,000 small reads, and there each took ten times as long as on a disk.
+        if read_whole && size <= WHOLE_MOST {
+            let mut bytes = Vec::with_capacity(size as usize);
+            files.file.rewind()?;
+            files.file.read_to_end(&mut bytes)?;
+            files.whole = Some(bytes);
         }
         Ok(Some(files))
     }
@@ -770,6 +815,47 @@ mod tests {
             b"{\"stick\":1}"
         );
         fs::remove_dir_all(&elsewhere).unwrap();
+    }
+
+    /// Only a folder of another computer has its file read whole; and read
+    /// whole, the file gives what it gives read one piece at a time.
+    #[test]
+    fn a_file_read_whole_gives_what_read_one_piece_at_a_time_gives() {
+        assert!(on_another_computer(Path::new(
+            r"\\?\UNC\quartz\tice\Minecraft\core\club-1-abc1234"
+        )));
+        assert!(!on_another_computer(Path::new(r"\\?\C:\Horizon\26.3")));
+        assert!(!on_another_computer(Path::new(
+            "/home/bastien/Horizon/26.3"
+        )));
+
+        let root = root("whole");
+        write(&root).unwrap();
+        let pieces = PreparedFiles::open_as(&root, false).unwrap().unwrap();
+        let whole = PreparedFiles::open_as(&root, true).unwrap().unwrap();
+        assert!(whole.whole.is_some() && pieces.whole.is_none());
+        for name in [
+            "data/minecraft/recipe/stick.json",
+            "data/minecraft/tags/item/logs.json",
+            "assets/minecraft/textures/block/stone.png",
+            "worldgen/structure/minecraft/fossil/spine_1.nbt",
+        ] {
+            assert_eq!(whole.read(name), pieces.read(name), "{name}");
+        }
+        assert_eq!(
+            whole
+                .read_head("data/minecraft/recipe/stick.json", 4)
+                .unwrap()
+                .unwrap(),
+            b"{\"st"
+        );
+        assert_eq!(
+            whole.list("data/minecraft/recipe"),
+            pieces.list("data/minecraft/recipe")
+        );
+        assert!(whole.read("facts.json").is_none());
+        assert!(whole.read("data/minecraft/recipe/none.json").is_none());
+        let _ = fs::remove_dir_all(&root);
     }
 
     /// A file of version 2 keeps its path alone: read while its folder keeps
