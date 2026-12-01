@@ -1004,7 +1004,9 @@ mod tests {
             source.fingerprint_under("assets", &["textures"]),
             Some(stamp)
         );
-        // The sound is the folder's: gone with it.
+        // The sound is the folder's: there while the folder has it, gone with it.
+        assert!(source.contains("assets/demo/sounds/sound.ogg"));
+        fs::remove_file(fixture.0.join("assets/demo/sounds/sound.ogg")).unwrap();
         assert!(!source.contains("assets/demo/sounds/sound.ogg"));
     }
 
