@@ -86,7 +86,7 @@ impl Watch {
     /// Forgets what was read of the files of `dir` that are no longer there.
     fn forget(&mut self, dir: &Path, there: &[PathBuf]) {
         self.read
-            .retain(|path: &mut PathBuf, _| path.parent() != Some(dir) || there.contains(&*path));
+            .retain(|path, _| path.parent() != Some(dir) || there.contains(path));
     }
 }
 

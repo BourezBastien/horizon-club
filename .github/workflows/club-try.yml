@@ -61,9 +61,12 @@ jobs:
       - name: The programs
         run: |
           cargo build --release --locked --manifest-path launcher/Cargo.toml --bin HorizonClubLauncher --bin club-admin
+          # The try of two students on one computer (launcher/examples/room_probe.rs).
+          cargo build --release --locked --manifest-path launcher/Cargo.toml --example room_probe
           (cd launcher/bootstrap && cargo build --release --locked)
           mkdir -p out
           cp launcher/target/release/HorizonClubLauncher.exe launcher/target/release/club-admin.exe out/
+          cp launcher/target/release/examples/room_probe.exe out/
           cp launcher/bootstrap/target/release/HorizonClub.exe out/
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
