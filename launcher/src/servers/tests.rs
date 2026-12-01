@@ -426,13 +426,13 @@ fn only_the_servers_that_keep_strangers_out_are_opened() {
         },
     ];
     let mut opened = Vec::new();
-    let count = open_listed(&entries, &|dir| {
+    let count = open_listed(&entries, &mut |dir| {
         opened.push(dir.to_path_buf());
         Ok(())
     });
     assert_eq!(count, 1);
     assert_eq!(opened, [entries[0].dir.clone()]);
     entries.truncate(1);
-    assert_eq!(open_listed(&entries, &|_| Err(Problem::plain("no"))), 0);
+    assert_eq!(open_listed(&entries, &mut |_| Err(Problem::plain("no"))), 0);
     let _ = fs::remove_dir_all(&dir);
 }

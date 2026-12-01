@@ -809,14 +809,15 @@ pub fn open_made_before(tag: &str) -> usize {
         return 0;
     }
     let entries = list();
-    let opened = open_listed(&entries, &|dir| {
+    let opened = open_listed(&entries, &mut |dir| {
         set_config(tag, dir, &[("server.whitelist", "false".to_string())]).map(|_| ())
     });
     // Written after, whatever opened: a server that could not be opened is not tried again
     // at every start, and one set back to friends only since is never opened twice.
     let mut text = String::new();
     for entry in &entries {
-        let _ = writeln!(text, "{}", entry.dir.display());
+        text.push_str(&entry.dir.display().to_string());
+        text.push('\n');
     }
     if let Err(why) = fs::write(&mark, text) {
         eprintln!(
@@ -837,7 +838,7 @@ fn keeps_strangers_out(dir: &Path) -> bool {
 }
 
 /// Each of `entries` whose rule keeps strangers out, opened through `open`: how many it opened.
-fn open_listed(entries: &[Entry], open: &dyn Fn(&Path) -> Result<(), Problem>) -> usize {
+fn open_listed(entries: &[Entry], open: &mut dyn FnMut(&Path) -> Result<(), Problem>) -> usize {
     entries
         .iter()
         .filter(|entry| keeps_strangers_out(&entry.dir))
