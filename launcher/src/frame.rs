@@ -410,6 +410,7 @@ impl Launcher {
                 )))
                 .when(!open, move |d| d.tooltip(ui::tip(name.clone())))
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.multiplayer.stale();
                     this.home_tab = home_tabs::HomeTab::Multiplayer;
                     this.go(Page::Play);
                     cx.notify();

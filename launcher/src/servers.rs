@@ -497,7 +497,8 @@ pub struct NewServer {
     pub game_mode: String,
     pub difficulty: String,
     pub max_players: u32,
-    /// Only listed players (and operators) may join.
+    /// Only listed players (and operators) may join. Off for a new server: everyone on the
+    /// club's network joins, as the supervisor asked (the room could only watch its own).
     pub friends_only: bool,
     /// Who may join first (whitelisted), and the first of them becomes an operator.
     pub players: Vec<String>,
@@ -513,7 +514,7 @@ impl Default for NewServer {
             game_mode: "survival".into(),
             difficulty: "normal".into(),
             max_players: 10,
-            friends_only: true,
+            friends_only: false,
             players: Vec::new(),
         }
     }

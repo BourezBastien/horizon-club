@@ -167,7 +167,7 @@ impl Launcher {
         let home = backend::game_home();
         // The game's server list: the club's servers, then the hosted servers announced (section
         // 6). Neither write keeps the game from starting: Home says why it failed.
-        let announced = online::list(&club::online_dir(), server_list::now());
+        let announced = online::list(&club::online_dir());
         let servers =
             server_list::club_servers(&self.config, &announced, &self.servers.remembered());
         let mut failed = server_list::replace(&home, &servers).err();

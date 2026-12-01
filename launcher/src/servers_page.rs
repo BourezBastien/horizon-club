@@ -757,10 +757,9 @@ impl Launcher {
                     );
                 }
             }
-            let now = server_list::now();
             let network = Event::Network {
-                people: online::people(&dir, now, mine.as_deref().unwrap_or_default()),
-                announced: online::list(&dir, now),
+                people: online::people(&dir, mine.as_deref().unwrap_or_default()),
+                announced: online::list(&dir),
             };
             let _ = tx.send(network);
         });
@@ -1230,7 +1229,8 @@ impl Launcher {
             game_mode: c.mode.into(),
             difficulty: c.difficulty.into(),
             max_players: c.max_players,
-            friends_only: true,
+            // The dialog offers no switch: a new server is open to the whole club.
+            friends_only: NewServer::default().friends_only,
             players,
         };
         let Some(tag) = self.selected().map(str::to_owned) else {
@@ -1586,7 +1586,7 @@ impl Launcher {
         }
         if self.servers.list.is_empty() {
             return page.child(centered(
-                tr("No server yet. Create one: it takes a few seconds, and with the defaults you get a friends-only survival world your friends join from their Multiplayer tab."),
+                tr("No server yet. Create one: it takes a few seconds, and with the defaults you get a survival world the whole club joins from its Multiplayer tab."),
                 &t,
             ));
         }
@@ -3325,8 +3325,8 @@ impl Launcher {
                     .child(tr("Create a server")),
             )
             .child(text(theme::CAPTION).text_color(t.muted).child(tr(
-                "Everything has a default: Create makes a friends-only survival world. You can \
-                 change all of it later, from the server's Settings tab.",
+                "Everything has a default: Create makes a survival world the whole club can join. \
+                 You can change all of it later, from the server's Settings tab.",
             )))
             .child(row(
                 tr("Name").to_string(),
@@ -3369,8 +3369,9 @@ impl Launcher {
                     .flex_col()
                     .gap(px(10.))
                     .child(text(theme::CAPTION).text_color(t.muted).child(tr(
-                        "The server is yours: you are its operator. Your friends are let in from \
-                         the start, on every server you create.",
+                        "The server is yours: you are its operator, and the whole club can join. \
+                         To keep it to you and your friends, turn \"Friends only\" on in its \
+                         Settings tab.",
                     )))
                     .child(self.create_cards(cx))
                     .into_any_element(),

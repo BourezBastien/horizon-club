@@ -80,7 +80,7 @@ impl Launcher {
         // The club's file is read again with the list, so a server the supervisor added shows
         // here without restarting the launcher.
         let changed = self.reload_club();
-        let announced = online::list(&club::online_dir(), server_list::now());
+        let announced = online::list(&club::online_dir());
         match server_list::write_club_list(
             &backend::game_home(),
             &self.config,

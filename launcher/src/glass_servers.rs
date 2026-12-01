@@ -513,7 +513,7 @@ impl Launcher {
                     .max_w(px(460.))
                     .text_center()
                     .line_height(px(21.))
-                    .child(tr("No server yet. Create one: it takes a few seconds, and with the defaults you get a friends-only survival world your friends join from their Multiplayer tab.")),
+                    .child(tr("No server yet. Create one: it takes a few seconds, and with the defaults you get a survival world the whole club joins from its Multiplayer tab.")),
             );
         if let Some(p) = self.servers.problem.clone() {
             card = card.child(glass_home_lists::danger_line(p.message).relative());

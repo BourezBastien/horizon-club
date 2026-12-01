@@ -48,6 +48,9 @@ if ($PSCmdlet.ShouldProcess($link, "Create a shortcut to $Target")) {
 
 # One rule per protocol: a port range on TCP for the hosted servers, the fixed UDP port for the
 # LAN discovery. Both are replaced, so a changed port range takes effect when this runs again.
+# They hold on every kind of network: Windows takes a network it does not know for a public one,
+# and rules for the domain and private networks alone let nobody in. The local network alone may
+# connect.
 $rules = @(
     @{ Name = "$Name - hosted servers"; Protocol = 'TCP'; Port = "$FirstPort-$LastPort" },
     @{ Name = "$Name - LAN discovery"; Protocol = 'UDP'; Port = "$DiscoveryPort" }
@@ -62,7 +65,7 @@ foreach ($rule in $rules) {
         -Group $Name `
         -Direction Inbound `
         -Action Allow `
-        -Profile Domain, Private `
+        -Profile Any `
         -Protocol $rule.Protocol `
         -LocalPort $rule.Port `
         -RemoteAddress LocalSubnet | Out-Null

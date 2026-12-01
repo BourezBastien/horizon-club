@@ -221,6 +221,7 @@ impl Launcher {
                         &t,
                     ))
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.multiplayer.stale();
                         this.home_tab = home_tabs::HomeTab::Multiplayer;
                         this.go(Page::Play);
                         cx.notify();

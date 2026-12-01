@@ -57,6 +57,10 @@ impl Launcher {
                             .child(n.to_string())
                     }))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        // The servers come and go while the tab is closed: opened, it asks at once.
+                        if tab == HomeTab::Multiplayer {
+                            this.multiplayer.stale();
+                        }
                         this.home_tab = tab;
                         cx.notify();
                     }))

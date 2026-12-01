@@ -6,6 +6,7 @@
 //! `club.toml` ([hosting] eula_accepted), and a server that may not run says so instead.
 use super::*;
 use crate::glass_ui::{self as ui, white};
+use crate::servers::NewServer;
 use gpui::{img, ImageFormat};
 use horizon_theme::glass::{fill, ink, radius};
 use std::sync::{Arc, LazyLock};
@@ -219,7 +220,13 @@ impl Launcher {
                 "up to {max} players",
                 &[("max", &c.max_players.to_string())],
             ),
-            tr("friends only").to_string(),
+            // The dialog offers no switch: what a new server is, it says.
+            if NewServer::default().friends_only {
+                tr("friends only")
+            } else {
+                tr("open to the club")
+            }
+            .to_string(),
         ]
         .join(" · ");
         let copy = c
@@ -302,7 +309,7 @@ impl Launcher {
             .child(
                 ui::text(13., FontWeight::NORMAL, ink::FAINT)
                     .line_height(px(20.))
-                    .child(tr("Everything has a default: Create makes a friends-only survival world. You can change all of it later, from the server's Settings tab.")),
+                    .child(tr("Everything has a default: Create makes a survival world the whole club can join. You can change all of it later, from the server's Settings tab.")),
             )
     }
 
@@ -588,13 +595,11 @@ impl Launcher {
                 .min_w_0(),
             );
 
-        // Who may join: the cards below, a friend each. A hosted server is friends-only; the
-        // Settings tab can open it to the club's network later.
-        let who = div().flex().flex_col().child(
-            ui::card_note(tr(
-                "The server is yours: you are its operator. Your friends are let in from the start, on every server you create.",
-            )),
-        );
+        // A new server is open to the whole club; its Settings tab can make it the student's
+        // and their friends' alone.
+        let who = div().flex().flex_col().child(ui::card_note(tr(
+            "The server is yours: you are its operator, and the whole club can join. To keep it to you and your friends, turn \"Friends only\" on in its Settings tab.",
+        )));
 
         let body = div()
             .id("create-body")

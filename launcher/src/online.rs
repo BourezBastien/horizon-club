@@ -1,17 +1,23 @@
 //! The hosted servers announced in `<root>\online\` (docs/school-edition/launcher-target.md,
 //! section 6), and who has the launcher open (`online\people\`). The launcher that hosts a
 //! server writes `online\<COMPUTERNAME>.json` again every ten seconds while it runs and deletes
-//! it when it stops; every launcher lists the announcements under [`FRESH`] old, so a host that
-//! died takes its server off the list by itself. While a launcher is open it says as much the
-//! same way: the cards a student picks friends from are the people whose launchers are open, not
-//! the college's two hundred computers.
+//! it when it stops; every launcher lists the announcements that are still being written, so a
+//! host that died takes its server off the list by itself. Whether one is, each launcher tells
+//! by its own clock ([`Watch`]): the computers of a club do not share one, and by theirs a
+//! server hosted on a computer whose clock runs a minute behind was never listed, while one
+//! whose clock runs ahead stayed for ever. While a launcher is open it says as much the same
+//! way: the cards a student picks friends from are the people whose launchers are open, not the
+//! college's two hundred computers.
 
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::sync::{Mutex, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 
-/// How long an announcement counts for: its host writes it again three times over before then.
+/// How long an announcement counts after its host last wrote it again: its host writes it
+/// three times over before then.
 pub const FRESH: Duration = Duration::from_secs(45);
 
 /// One hosted server, as its host announces it.
@@ -51,13 +57,56 @@ impl Announcement {
             format!("{}:{}", self.host, self.port)
         }
     }
+}
 
-    /// Whether the announcement still counts at `now` (seconds since the epoch, by this
-    /// computer's clock). A host whose clock runs a little ahead writes a time still to come
-    /// here: that announcement counts until its own 45 seconds have passed.
-    pub fn is_fresh(&self, now: u64) -> bool {
-        now.saturating_sub(self.at) < FRESH.as_secs()
+/// What a launcher has read of a folder of `online\` so far, by file: the text it read last,
+/// and when that text was first read. A file counts from the moment its text changed, for
+/// [`FRESH`]: its host writes it again every ten seconds while it lives, and no more when it
+/// is gone. Nothing here asks what time it is anywhere else.
+#[derive(Default)]
+pub struct Watch {
+    read: HashMap<PathBuf, (String, Instant)>,
+}
+
+impl Watch {
+    /// Whether what `path` holds now still counts at `clock`: the same text as last time
+    /// counts for as long as [`FRESH`] has not passed since it was first read; a text not read
+    /// before counts from now.
+    fn live(&mut self, path: &Path, text: &str, clock: Instant) -> bool {
+        match self.read.get_mut(path) {
+            Some((last, since)) if *last == text => clock.duration_since(*since) < FRESH,
+            _ => {
+                self.read
+                    .insert(path.to_path_buf(), (text.to_owned(), clock));
+                true
+            }
+        }
     }
+
+    /// Forgets what was read of the files of `dir` that are no longer there.
+    fn forget(&mut self, dir: &Path, there: &[PathBuf]) {
+        self.read
+            .retain(|path: &mut PathBuf, _| path.parent() != Some(dir) || there.contains(&*path));
+    }
+}
+
+/// A launcher's own watch of the announced servers, and of who has the launcher open: the
+/// window's thread and the servers' page read each.
+fn watch_of(slot: &'static OnceLock<Mutex<Watch>>) -> std::sync::MutexGuard<'static, Watch> {
+    slot.get_or_init(|| Mutex::new(Watch::default()))
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The `*.json` files of `dir`, with their text when it could be read.
+fn json_files(dir: &Path) -> impl Iterator<Item = (PathBuf, Option<String>)> {
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|e| e == "json"))
+        .map(|path| (path.clone(), std::fs::read_to_string(path).ok()))
 }
 
 /// The file a computer's announcement has in `online\`: the computer's name, made of characters
@@ -149,11 +198,6 @@ impl Person {
         let name = serde_json::Value::String(self.name.clone()).to_string();
         format!("{{\"name\": {name}, \"at\": {}}}", self.at)
     }
-
-    /// [`Announcement::is_fresh`].
-    pub fn is_fresh(&self, now: u64) -> bool {
-        now.saturating_sub(self.at) < FRESH.as_secs()
-    }
 }
 
 /// Where the launchers say who is at their computer: `online\people\`.
@@ -191,18 +235,28 @@ pub fn parse_person(text: &str) -> Option<Person> {
     crate::friends::valid_name(&person.name).then_some(person)
 }
 
-/// Who else has the launcher open: the people in `dir`'s `people` folder under [`FRESH`] old at
-/// `now`, by name, without `mine` (this launcher's own player, whose file it wrote). A file
-/// that is broken or cannot be read is skipped, as one that is old.
-pub fn people(dir: &Path, now: u64, mine: &str) -> Vec<Person> {
-    let mut found: Vec<Person> = std::fs::read_dir(people_dir(dir))
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|entry| entry.path().extension().is_some_and(|e| e == "json"))
-        .filter_map(|entry| parse_person(&std::fs::read_to_string(entry.path()).ok()?))
-        .filter(|person| person.name != mine && person.is_fresh(now))
-        .collect();
+/// Who else has the launcher open: the people whose files in `dir`'s `people` folder are still
+/// being written ([`Watch`]), by name, without `mine` (this launcher's own player, whose file it
+/// wrote). A file that is broken or cannot be read is skipped, as one that stopped.
+pub fn people(dir: &Path, mine: &str) -> Vec<Person> {
+    static PEOPLE: OnceLock<Mutex<Watch>> = OnceLock::new();
+    present(&mut watch_of(&PEOPLE), dir, mine, Instant::now())
+}
+
+fn present(watch: &mut Watch, dir: &Path, mine: &str, clock: Instant) -> Vec<Person> {
+    let folder = people_dir(dir);
+    let mut found = Vec::new();
+    let mut there = Vec::new();
+    for (path, text) in json_files(&folder) {
+        there.push(path.clone());
+        let Some(text) = text else { continue };
+        if let Some(person) = parse_person(&text) {
+            if watch.live(&path, &text, clock) && person.name != mine {
+                found.push(person);
+            }
+        }
+    }
+    watch.forget(&folder, &there);
     found.sort_by(|a, b| a.name.cmp(&b.name));
     found.dedup_by(|a, b| a.name == b.name);
     found
@@ -231,17 +285,27 @@ pub fn local(host: &str) -> bool {
     }
 }
 
-/// The servers announced in `dir`, each in a `*.json` file: those under [`FRESH`] old at `now`,
-/// by name then address. A file that is broken or cannot be read is skipped, as one that is old.
-pub fn list(dir: &Path, now: u64) -> Vec<Announcement> {
-    let mut found: Vec<Announcement> = std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|entry| entry.path().extension().is_some_and(|e| e == "json"))
-        .filter_map(|entry| parse(&std::fs::read_to_string(entry.path()).ok()?))
-        .filter(|announcement| announcement.is_fresh(now))
-        .collect();
+/// The servers announced in `dir`, each in a `*.json` file: those still being written
+/// ([`Watch`]), by name then address. A file that is broken or cannot be read is skipped, as one
+/// that stopped.
+pub fn list(dir: &Path) -> Vec<Announcement> {
+    static ANNOUNCED: OnceLock<Mutex<Watch>> = OnceLock::new();
+    listed(&mut watch_of(&ANNOUNCED), dir, Instant::now())
+}
+
+fn listed(watch: &mut Watch, dir: &Path, clock: Instant) -> Vec<Announcement> {
+    let mut found = Vec::new();
+    let mut there = Vec::new();
+    for (path, text) in json_files(dir) {
+        there.push(path.clone());
+        let Some(text) = text else { continue };
+        if let Some(announcement) = parse(&text) {
+            if watch.live(&path, &text, clock) {
+                found.push(announcement);
+            }
+        }
+    }
+    watch.forget(dir, &there);
     found.sort_by(|a, b| (&a.name, &a.host, a.port).cmp(&(&b.name, &b.host, b.port)));
     found.dedup();
     found
@@ -304,18 +368,70 @@ mod tests {
         assert_eq!(file_name("  "), "pc.json");
     }
 
+    /// A server counts from the moment its announcement is read, and for as long as its host
+    /// writes it again: by the reader's own clock, whatever the host's is. One whose host
+    /// stopped is off the list once [`FRESH`] has passed.
     #[test]
-    fn an_announcement_under_forty_five_seconds_old_counts_and_an_older_one_does_not() {
-        let announcement = parse(SPEC).unwrap();
-        assert!(announcement.is_fresh(AT), "just written");
-        assert!(announcement.is_fresh(AT + 44), "44 seconds old");
-        assert!(
-            !announcement.is_fresh(AT + 45),
-            "45 seconds old: its host stopped saying so"
+    fn an_announcement_counts_while_its_host_keeps_writing_it_whatever_the_clocks() {
+        let dir = std::env::temp_dir().join(format!("horizon-club-online-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let with = |name: &str, host: &str, at: u64| {
+            format!(
+                r#"{{"name": "{name}", "owner": "Jdupont", "host": "{host}", "port": 25565, "at": {at}}}"#
+            )
+        };
+        // A host whose clock runs ten minutes behind this computer's, one ten minutes ahead,
+        // and one that is right; a broken file, and a text file.
+        for (file, text) in [
+            ("PC-ARTS.json", with("Monde de Zed", "10.0.0.3", AT - 600)),
+            (
+                "PC-MATHS.json",
+                with("Monde de Alice", "10.0.0.1", AT + 600),
+            ),
+            ("PC-INFO.json", with("Monde de Bob", "10.0.0.2", AT)),
+            ("PC-LATIN.json", "{ not json".to_owned()),
+            ("PC-SVT.txt", with("Monde de Eve", "10.0.0.5", AT)),
+        ] {
+            std::fs::write(dir.join(file), text).unwrap();
+        }
+        let mut watch = Watch::default();
+        let start = Instant::now();
+        let names = |watch: &mut Watch, clock: Instant| -> Vec<String> {
+            listed(watch, &dir, clock)
+                .into_iter()
+                .map(|a| a.name)
+                .collect()
+        };
+        let (alice, bob, zed) = ("Monde de Alice", "Monde de Bob", "Monde de Zed");
+        // The three count at once, whatever their clocks say; the broken file and the text file
+        // are left out.
+        assert_eq!(names(&mut watch, start), [alice, bob, zed]);
+        // 44 seconds later, nobody having written again: the same three.
+        assert_eq!(
+            names(&mut watch, start + Duration::from_secs(44)),
+            [alice, bob, zed]
         );
-        assert!(!announcement.is_fresh(AT + 600));
-        // A host whose clock is 20 seconds ahead of this computer's.
-        assert!(announcement.is_fresh(AT - 20));
+        // Zed's host writes again (ten seconds later by its own clock); the others' do not.
+        std::fs::write(dir.join("PC-ARTS.json"), with(zed, "10.0.0.3", AT - 590)).unwrap();
+        assert_eq!(names(&mut watch, start + Duration::from_secs(46)), [zed]);
+        // It goes on writing every ten seconds: its server stays listed, as long as one looks.
+        let mut later = start + Duration::from_secs(46);
+        for tick in 1..200u64 {
+            later += Duration::from_secs(10);
+            std::fs::write(
+                dir.join("PC-ARTS.json"),
+                with(zed, "10.0.0.3", AT - 590 + tick),
+            )
+            .unwrap();
+            assert_eq!(names(&mut watch, later), [zed]);
+        }
+        // Its host dies: 45 seconds after its last line, the server is off the list.
+        assert_eq!(names(&mut watch, later + Duration::from_secs(44)), [zed]);
+        assert!(names(&mut watch, later + Duration::from_secs(45)).is_empty());
+        // No folder at all: nothing, and no error.
+        assert!(listed(&mut watch, &dir.join("none"), later).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -407,50 +523,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_folder_lists_what_is_fresh_and_skips_what_is_old_or_broken() {
-        let dir = std::env::temp_dir().join(format!("horizon-club-online-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let with = |name: &str, host: &str, at: u64| {
-            format!(
-                r#"{{"name": "{name}", "owner": "Jdupont", "host": "{host}", "port": 25565, "at": {at}}}"#
-            )
-        };
-        let files = [
-            ("PC-ARTS.json", with("Monde de Zed", "10.0.0.3", AT - 2)),
-            ("PC-MATHS.json", with("Monde de Alice", "10.0.0.1", AT - 40)),
-            ("PC-INFO.json", with("Monde de Bob", "10.0.0.2", AT - 200)),
-            ("PC-LATIN.json", "{ not json".to_string()),
-            ("PC-SVT.txt", with("Monde de Eve", "10.0.0.5", AT)),
-        ];
-        for (file, text) in &files {
-            std::fs::write(dir.join(file), text).unwrap();
-        }
-        // At AT: two announced within 45 seconds, by name; the old, the broken and the text
-        // file are left out.
-        let listed: Vec<(String, String)> = list(&dir, AT)
-            .into_iter()
-            .map(|a| {
-                let address = a.address();
-                (a.name, address)
-            })
-            .collect();
-        assert_eq!(
-            listed,
-            [
-                ("Monde de Alice".into(), "10.0.0.1:25565".into()),
-                ("Monde de Zed".into(), "10.0.0.3:25565".into()),
-            ]
-        );
-        // Ten seconds later the first is 50 seconds old: gone, as its host stopped saying so.
-        let names: Vec<String> = list(&dir, AT + 10).into_iter().map(|a| a.name).collect();
-        assert_eq!(names, ["Monde de Zed"]);
-        // No folder at all: nothing, and no error.
-        assert!(list(&dir.join("none"), AT).is_empty());
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
     /// `write` puts one file in the folder, whole, and `remove` takes it away; a folder that is
     /// not there to write to is an error the caller says once, not a panic.
     #[test]
@@ -467,7 +539,7 @@ mod tests {
             at: AT,
         };
         write(&dir, &announcement).unwrap();
-        let written: Vec<_> = list(&dir, AT);
+        let written: Vec<_> = list(&dir);
         assert_eq!(written.as_slice(), std::slice::from_ref(&announcement));
         // No temporary file is left beside it.
         let names: Vec<String> = std::fs::read_dir(&dir)
@@ -477,7 +549,7 @@ mod tests {
             .collect();
         assert_eq!(names.len(), 1, "{names:?}");
         remove(&dir).unwrap();
-        assert!(list(&dir, AT).is_empty());
+        assert!(list(&dir).is_empty());
         // Taking it away again is fine: already gone is gone.
         remove(&dir).unwrap();
         // A student who cannot write there (or a folder that is not there) is an error.
@@ -486,20 +558,23 @@ mod tests {
     }
 
     /// A launcher says who is at its computer in a file of its own, named for the player; the
-    /// others list who else said so lately.
+    /// others list who else keeps saying so, by their own clock whatever the other's is.
     #[test]
     fn who_has_the_launcher_open_is_written_in_a_file_of_their_own_and_listed() {
         let dir = std::env::temp_dir().join(format!("horizon-club-people-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
+        let mut watch = Watch::default();
+        let start = Instant::now();
         // Nothing is there yet: nobody, and no error.
-        assert!(people(&dir, AT, "Jdupont").is_empty());
+        assert!(present(&mut watch, &dir, "Jdupont", start).is_empty());
         let person = |name: &str, at: u64| Person {
             name: name.into(),
             at,
         };
         // The folder is not laid out yet: writing makes it.
+        // Alice's computer runs ten minutes behind this one's, Bob's ten minutes ahead.
         write_person(&dir, &person("Jdupont", AT)).unwrap();
-        write_person(&dir, &person("Alice", AT - 20)).unwrap();
+        write_person(&dir, &person("Alice", AT - 600)).unwrap();
         let folder = people_dir(&dir);
         assert_eq!(
             std::fs::read_to_string(folder.join("Jdupont.json")).unwrap(),
@@ -509,8 +584,7 @@ mod tests {
             parse_person(&person("Alice", AT).text()),
             Some(person("Alice", AT))
         );
-        std::fs::write(folder.join("Bob.json"), person("Bob", AT - 40).text()).unwrap();
-        std::fs::write(folder.join("Eve.json"), person("Eve", AT - 200).text()).unwrap();
+        std::fs::write(folder.join("Bob.json"), person("Bob", AT + 600).text()).unwrap();
         std::fs::write(folder.join("Zed.json"), "{ not json").unwrap();
         // The folder is every student's to write: a name that is not one is not read, whatever
         // file holds it.
@@ -520,25 +594,33 @@ mod tests {
         )
         .unwrap();
         std::fs::write(folder.join("Bad2.json"), person("../x; del *.*", AT).text()).unwrap();
-        // At AT: Alice and Bob, by name; the player's own line, the old and the broken are out.
+        // Alice and Bob, whatever their clocks; the player's own line and the broken are out.
         assert_eq!(
-            people(&dir, AT, "Jdupont"),
-            [person("Alice", AT - 20), person("Bob", AT - 40)]
+            present(&mut watch, &dir, "Jdupont", start),
+            [person("Alice", AT - 600), person("Bob", AT + 600)]
         );
         // Another student's launcher sees the first one too, and not its own line.
-        let others: Vec<String> = people(&dir, AT, "Alice")
+        let others: Vec<String> = present(&mut watch, &dir, "Alice", start)
             .into_iter()
             .map(|p| p.name)
             .collect();
         assert_eq!(others, ["Bob", "Jdupont"]);
-        // Ten seconds later Bob is 50 seconds old: his launcher stopped saying so.
-        assert_eq!(people(&dir, AT + 10, "Jdupont"), [person("Alice", AT - 20)]);
+        // Alice's launcher writes again; Bob's and Jdupont's do not: hers is the only line left.
+        write_person(&dir, &person("Alice", AT - 590)).unwrap();
+        assert_eq!(
+            present(&mut watch, &dir, "Jdupont", start + Duration::from_secs(46)),
+            [person("Alice", AT - 590)]
+        );
+        assert!(
+            present(&mut watch, &dir, "Alice", start + Duration::from_secs(46)).is_empty(),
+            "Bob and Jdupont stopped saying so"
+        );
         // A launcher that closes takes its line away; gone again is fine.
         remove_person(&dir, "Alice").unwrap();
         remove_person(&dir, "Alice").unwrap();
         assert!(
-            people(&dir, AT + 10, "Jdupont").is_empty(),
-            "Bob is 50 seconds old by then"
+            present(&mut watch, &dir, "Jdupont", start + Duration::from_secs(46)).is_empty(),
+            "Alice is gone"
         );
         // A name that is not one has no file to write or to take away.
         assert!(write_person(&dir, &person("a b", AT)).is_err());

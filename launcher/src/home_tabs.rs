@@ -70,6 +70,10 @@ impl Launcher {
                 };
                 shell::tab(format!("home-tab-{tab:?}"), &label, tab == open, &t).on_click(
                     cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        // The servers come and go while the tab is closed: opened, it asks at once.
+                        if tab == HomeTab::Multiplayer {
+                            this.multiplayer.stale();
+                        }
                         this.home_tab = tab;
                         cx.notify();
                     }),

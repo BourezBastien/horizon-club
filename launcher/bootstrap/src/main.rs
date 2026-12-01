@@ -27,6 +27,12 @@ const PROGRAM: &str = "HorizonClub.exe";
 const CLUB_FILE: &str = "club.toml";
 /// The product's folder in the user's local data: the logs.
 const DATA: &str = "HorizonClub";
+/// Where a PC's set-up is noted, in the folder every account of the PC shares, and what it says
+/// once it is ([`machine::note`]).
+const NOTE_FILE: &str = "pc-setup.txt";
+const NOTE: &str =
+    "The firewall lets the hosted servers in on every network; the program is on the desktop of \
+     every account.\n";
 /// This program's only argument: it sets the PC up ([`set_up`]) and stops there. An
 /// administrator's confirmation starts it ([`machine::as_administrator`]).
 const SET_UP: &str = "--set-up-pc";
@@ -329,9 +335,11 @@ fn ports(club: &str) -> (u16, u16) {
     }
 }
 
-/// The commands that replace the firewall rules, as setup-pc.ps1 makes them: one for the hosted
-/// servers' ports on TCP, one for the LAN discovery on UDP. Inbound, the domain and private
-/// networks, from the local network only.
+/// The commands that replace the firewall rules: one for the hosted servers' ports on TCP, one
+/// for the LAN discovery on UDP. Inbound, from the local network only, on every kind of network.
+/// Windows takes a network it does not know for a public one: on the first club's room, rules for
+/// the domain and private networks alone let nobody in, and every server of the room looked
+/// offline to everyone but its host.
 fn firewall_rules(first: u16, last: u16, discovery: u16) -> Vec<Vec<String>> {
     let rule = |name: &str, protocol: &str, port: String| {
         vec![
@@ -342,7 +350,7 @@ fn firewall_rules(first: u16, last: u16, discovery: u16) -> Vec<Vec<String>> {
             format!("name=Horizon Club - {name}"),
             "dir=in".to_owned(),
             "action=allow".to_owned(),
-            "profile=domain,private".to_owned(),
+            "profile=any".to_owned(),
             format!("protocol={protocol}"),
             format!("localport={port}"),
             "remoteip=localsubnet".to_owned(),
@@ -729,7 +737,7 @@ mod tests {
         );
         assert_eq!(ports("[hosting]\nfirst_port = \"20\"\n"), (25565, 25575));
         assert_eq!(ports("[hosting]\nfirst_port = 70000\n"), (25565, 25575));
-        // As setup-pc.ps1's rules: inbound, the local network only.
+        // Inbound, from the local network only, on every kind of network.
         assert_eq!(
             firewall_rules(25565, 25575, 4445),
             vec![
@@ -741,7 +749,7 @@ mod tests {
                     "name=Horizon Club - hosted servers",
                     "dir=in",
                     "action=allow",
-                    "profile=domain,private",
+                    "profile=any",
                     "protocol=TCP",
                     "localport=25565-25575",
                     "remoteip=localsubnet",
@@ -756,7 +764,7 @@ mod tests {
                     "name=Horizon Club - LAN discovery",
                     "dir=in",
                     "action=allow",
-                    "profile=domain,private",
+                    "profile=any",
                     "protocol=UDP",
                     "localport=4445",
                     "remoteip=localsubnet",
@@ -1061,26 +1069,29 @@ mod machine {
 
     /// Where the PC's set-up is noted, for every account of the PC.
     pub fn noted() -> Option<PathBuf> {
-        folder(COMMON_APPDATA).map(|data| data.join(DATA).join("pc-setup.txt"))
+        folder(COMMON_APPDATA).map(|data| data.join(DATA).join(NOTE_FILE))
     }
 
-    /// Notes that this PC was set up.
+    /// Notes that this PC was set up as it stands: a PC set up before the rules covered every
+    /// kind of network holds another sentence there, and is asked again.
     pub fn note() -> std::io::Result<()> {
         let file = noted().ok_or_else(|| std::io::Error::other("no folder of every account"))?;
         if let Some(parent) = file.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        std::fs::write(file, "The firewall lets the hosted servers in; the program is on the desktop of every account.\n")
+        std::fs::write(file, NOTE)
     }
 
-    /// Whether this PC was set up for the club, and still holds what it was given: the set-up
-    /// noted, and the program of the common desktop this one's own (the copy of it that was put
-    /// there, or one of the same club).
+    /// Whether this PC was set up for the club as it stands, and still holds what it was given:
+    /// the set-up noted as this program notes it, and the program of the common desktop this one's
+    /// own (the copy of it that was put there, or one of the same club).
     pub fn done(exe: &Path) -> bool {
         let Some(program) = desktop_program() else {
             return false;
         };
-        noted().is_some_and(|file| file.is_file())
+        noted()
+            .and_then(|file| std::fs::read_to_string(file).ok())
+            .is_some_and(|noted| noted == NOTE)
             && read(exe)
                 .zip(read(&program))
                 .is_some_and(|(one, other)| same_club(&one, &other))
