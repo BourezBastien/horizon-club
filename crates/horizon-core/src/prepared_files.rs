@@ -9,13 +9,24 @@
 //!
 //! A reader asks it first and falls back to the folder for what it doesn't hold
 //! (sounds, the top-level tables), and for everything when it is missing,
-//! written for another root (a resource pack's or a content mod's mirror of
+//! written for another folder (a resource pack's or a content mod's mirror of
 //! this one), from another preparation (its copy of `horizon-resources.json`
 //! differs), or damaged. `HORIZON_NO_DATA_FILE=1` turns it off.
+//!
+//! The file is written for one folder, and serves it whatever name that folder
+//! is reached by. On a network share one folder has several: the share's own
+//! name, a drive mapped to it, the server's address, a name local to the
+//! server. Read by another spelling than it was written with, the same 22,000
+//! files were opened again, over the network. So the file keeps the folder's
+//! identity too (its volume's number and its own), and a reader that finds the
+//! same folder uses the file. A file of version 2 keeps its path alone, byte
+//! for byte.
 //!
 //! Layout, little-endian, every part 8-aligned:
 //! - `HZDATA\0\0`, the version (u32), the file count (u32), the lengths (u64)
 //!   of the root's path, of `horizon-resources.json` and of the name pool;
+//! - (version 3) the root folder's identity: its volume's number and its file
+//!   number (u64 each), zeros when the file system gives none;
 //! - the root's canonical path and the bytes of `horizon-resources.json`;
 //! - the entries, in name order: name offset (u32) and length (u32) in the
 //!   pool, data offset (u64, from the start of the file) and length (u64);
@@ -39,9 +50,13 @@ const SOURCE: &str = "horizon-resources.json";
 /// structure templates world generation loads one by one.
 const FOLDERS: [&str; 3] = ["data", "assets", "worldgen/structure"];
 const MAGIC: [u8; 8] = *b"HZDATA\0\0";
-/// 2: `worldgen/structure` joined the folders (a version 1 file lacks it).
-const VERSION: u32 = 2;
+/// 3: the root folder's identity joined its path ([`Folder`]).
+const VERSION: u32 = 3;
+/// A file of version 2 (`worldgen/structure` in, the root's path alone) is read as well.
+const VERSION_PATH: u32 = 2;
 const HEADER: usize = 40;
+/// What version 3 adds after the header: the root's volume and its own number.
+const IDENTITY: usize = 16;
 const ENTRY: usize = 24;
 
 /// Whether `name` (from the root) is a file this holds: under its folders,
@@ -60,6 +75,54 @@ fn holds_folder(dir: &str) -> bool {
 struct Entry {
     name: (u32, u32),
     data: (u64, u64),
+}
+
+/// A folder's identity: its volume's number and its own, as the file system
+/// gives them. One folder keeps it whatever name it is reached by, and a copy
+/// or a mirror of it has another.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Folder(u64, u64);
+
+impl Folder {
+    /// What no folder is: a file system that gives none, or the same to all.
+    const NONE: Self = Self(0, 0);
+
+    /// `root`'s identity, when its file system gives it one.
+    fn of(root: &Path) -> Option<Self> {
+        folder_of(root).filter(|folder| *folder != Self::NONE)
+    }
+}
+
+#[cfg(windows)]
+fn folder_of(root: &Path) -> Option<Folder> {
+    use std::os::windows::fs::MetadataExt;
+    let meta = fs::metadata(root).ok()?;
+    Some(Folder(
+        meta.volume_serial_number()? as u64,
+        meta.file_index()?,
+    ))
+}
+
+#[cfg(unix)]
+fn folder_of(root: &Path) -> Option<Folder> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = fs::metadata(root).ok()?;
+    Some(Folder(meta.dev(), meta.ino()))
+}
+
+#[cfg(not(any(windows, unix)))]
+fn folder_of(_root: &Path) -> Option<Folder> {
+    None
+}
+
+/// Whether a file was written for `root`: for its folder, found again whatever
+/// its name; else for its name alone (a file of version 2, a folder whose file
+/// system gives no identity).
+fn written_for(folder: Folder, path: &[u8], root: &Path) -> io::Result<bool> {
+    if Folder::of(root).is_some_and(|now| now == folder) {
+        return Ok(true);
+    }
+    Ok(path == *fs::canonicalize(root)?.as_os_str().as_encoded_bytes())
 }
 
 /// An open `horizon-data.bin`.
@@ -118,23 +181,42 @@ impl PreparedFiles {
         file.read_exact(&mut header)?;
         let u32_at = |at: usize| u32::from_le_bytes(header[at..at + 4].try_into().unwrap());
         let u64_at = |at: usize| u64::from_le_bytes(header[at..at + 8].try_into().unwrap());
-        if header[..8] != MAGIC || u32_at(8) != VERSION {
+        if header[..8] != MAGIC {
             return Ok(None);
         }
+        // After the header: version 3 names its root's folder before its path.
+        let identity_len = match u32_at(8) {
+            VERSION => IDENTITY as u64,
+            VERSION_PATH => 0,
+            _ => return Ok(None),
+        };
         let (count, root_len, source_len, pool_len) =
             (u32_at(12) as u64, u64_at(16), u64_at(24), u64_at(32));
         let index_len = count * ENTRY as u64;
-        let index_end = HEADER as u64 + pad(root_len) + pad(source_len) + index_len + pad(pool_len);
+        let index_end = HEADER as u64
+            + identity_len
+            + pad(root_len)
+            + pad(source_len)
+            + index_len
+            + pad(pool_len);
         if index_end > size {
             return Ok(None);
         }
         let mut index = vec![0; (index_end - HEADER as u64) as usize];
         file.read_exact(&mut index)?;
-        let (written_root, rest) = index.split_at(pad(root_len) as usize);
+        let (written_folder, rest) = index.split_at(identity_len as usize);
+        let written_folder = if identity_len == 0 {
+            Folder::NONE
+        } else {
+            Folder(
+                u64::from_le_bytes(written_folder[..8].try_into().unwrap()),
+                u64::from_le_bytes(written_folder[8..].try_into().unwrap()),
+            )
+        };
+        let (written_root, rest) = rest.split_at(pad(root_len) as usize);
         let (source, rest) = rest.split_at(pad(source_len) as usize);
         let (raw_entries, pool) = rest.split_at(index_len as usize);
-        if written_root[..root_len as usize]
-            != *fs::canonicalize(root)?.as_os_str().as_encoded_bytes()
+        if !written_for(written_folder, &written_root[..root_len as usize], root)?
             || source[..source_len as usize] != *fs::read(root.join(SOURCE))?
         {
             return Ok(None);
@@ -280,6 +362,7 @@ pub fn write_with_readers(root: &Path, readers: usize) -> io::Result<()> {
     let source = fs::read(root.join(SOURCE))?;
     let canonical = fs::canonicalize(root)?;
     let root_bytes = canonical.as_os_str().as_encoded_bytes();
+    let identity = folder_of(root).unwrap_or(Folder::NONE);
     let mut files = Vec::new();
     for folder in FOLDERS {
         walk(&root.join(folder), folder, &mut files)?;
@@ -287,6 +370,7 @@ pub fn write_with_readers(root: &Path, readers: usize) -> io::Result<()> {
     files.sort_by(|a, b| a.0.cmp(&b.0));
     let pool_len: usize = files.iter().map(|(n, _, _)| n.len()).sum();
     let data_start = HEADER as u64
+        + IDENTITY as u64
         + pad(root_bytes.len() as u64)
         + pad(source.len() as u64)
         + (files.len() * ENTRY) as u64
@@ -305,6 +389,8 @@ pub fn write_with_readers(root: &Path, readers: usize) -> io::Result<()> {
         for len in [root_bytes.len(), source.len(), pool_len] {
             out.write_all(&(len as u64).to_le_bytes())?;
         }
+        out.write_all(&identity.0.to_le_bytes())?;
+        out.write_all(&identity.1.to_le_bytes())?;
         write_padded(&mut out, root_bytes)?;
         write_padded(&mut out, &source)?;
         let (mut name_at, mut data_at) = (0u32, data_start);
@@ -625,6 +711,58 @@ mod tests {
         }
         let _ = fs::remove_dir_all(&mirror);
         let _ = fs::remove_dir_all(&root);
+    }
+
+    /// `root`, by another name: the same folder, renamed.
+    fn renamed(root: &Path, tag: &str) -> PathBuf {
+        let elsewhere =
+            std::env::temp_dir().join(format!("hz-prepared-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&elsewhere);
+        fs::rename(root, &elsewhere).unwrap();
+        elsewhere
+    }
+
+    /// One folder serves its file whatever name it is reached by: on a share,
+    /// the share's own name, a drive mapped to it and the server's address.
+    /// Renamed after its file was written, the path written is no longer its,
+    /// and its file is used all the same.
+    #[test]
+    fn a_folder_keeps_its_file_whatever_its_name() {
+        let root = root("renamed");
+        write(&root).unwrap();
+        let elsewhere = renamed(&root, "renamed-elsewhere");
+        let files = PreparedFiles::open(&elsewhere)
+            .unwrap()
+            .expect("the same folder by another name");
+        assert_eq!(
+            files.read("data/minecraft/recipe/stick.json").unwrap().unwrap(),
+            b"{\"stick\":1}"
+        );
+        fs::remove_dir_all(&elsewhere).unwrap();
+    }
+
+    /// A file of version 2 keeps its path alone: read while its folder keeps
+    /// that name, and by no other.
+    #[test]
+    fn a_file_of_version_2_is_read_by_its_path_alone() {
+        let root = root("version-2");
+        write(&root).unwrap();
+        let bytes = fs::read(root.join(FILE_NAME)).unwrap();
+        let mut old = Vec::with_capacity(bytes.len() - IDENTITY);
+        old.extend_from_slice(&bytes[..HEADER]);
+        old.extend_from_slice(&bytes[HEADER + IDENTITY..]);
+        old[8..12].copy_from_slice(&VERSION_PATH.to_le_bytes());
+        fs::write(root.join(FILE_NAME), &old).unwrap();
+        assert!(
+            PreparedFiles::open(&root).unwrap().is_some(),
+            "the name it was written with"
+        );
+        let elsewhere = renamed(&root, "version-2-elsewhere");
+        assert!(
+            PreparedFiles::open(&elsewhere).unwrap().is_none(),
+            "another name"
+        );
+        fs::remove_dir_all(&elsewhere).unwrap();
     }
 
     /// A folder's files come from the file, without the disk: one added since
