@@ -330,7 +330,7 @@ fn stayed(
         if gone {
             return Err("the game ended before it got in".to_string());
         }
-        if let Ok(players) = server_status::players(&address, server_status::TIMEOUT) {
+        if let Ok(players) = server_status::players(address, server_status::TIMEOUT) {
             if players.online >= 1 && inside.is_none() {
                 inside = Some(Instant::now());
                 println!(
