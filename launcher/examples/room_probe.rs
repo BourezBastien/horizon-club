@@ -15,6 +15,12 @@
 //! `HORIZON_ROOM_STOP` names is there; `join` ends once the game has been in the server for a
 //! while. Each says what it saw, a fact a line, and ends with `OK` or `FAILED: …`.
 //! `HORIZON_TEST_LOOPBACK=1` keeps the server on this computer's loopback alone.
+//!
+//! `old <name>` makes a server as the launcher made them before 0.6.0, for its maker alone, and
+//! `host <name>` then hosts that one instead of making another; `open` does what the window does
+//! the first time its Servers page shows since 0.6.0: it opens such servers to the club, once.
+//! So, under the maker's name: `old "Mon serveur"`, then `open` or not, then `host "Mon serveur"`;
+//! and under another's: `join`, refused before `open`, let in after.
 use horizon_launcher::{
     backend, club, config, i18n, identity, online, server_list, server_status, servers,
 };
@@ -34,8 +40,13 @@ fn main() {
             .nth(2)
             .ok_or_else(|| "the server's name".to_string())
             .and_then(|name| host(&name)),
+        Some("old") => std::env::args()
+            .nth(2)
+            .ok_or_else(|| "the server's name".to_string())
+            .and_then(|name| old(&name)),
+        Some("open") => open(),
         Some("join") => join(),
-        _ => Err("host <name>, or join".to_string()),
+        _ => Err("host <name>, old <name>, open, or join".to_string()),
     };
     let _ = std::io::stdout().flush();
     match said {
@@ -69,23 +80,87 @@ fn stop_asked() -> bool {
     std::env::var_os("HORIZON_ROOM_STOP").is_some_and(|file| std::path::Path::new(&file).is_file())
 }
 
-fn host(name: &str) -> Result<(), String> {
+/// Whether a listed server lets only its maker and their friends in, as `horizon-server` says.
+fn alone(tag: &str, dir: &std::path::Path) -> Option<bool> {
+    servers::config(tag, dir)?
+        .get("server")?
+        .get("whitelist")?
+        .as_bool()
+}
+
+/// A server as the launcher made them before 0.6.0: for its maker and their friends alone.
+fn old(name: &str) -> Result<(), String> {
     let player = player()?;
     let config = config::Config::read(&club::root()).map_err(|e| e.to_string())?;
     let tag = build()?;
     let spec = servers::NewServer {
         name: name.to_owned(),
+        friends_only: true,
+        players: vec![player.clone()],
         ..Default::default()
     };
-    let clock = Instant::now();
     let entry = servers::create(&spec, &tag, &config.hosting, &|line| {
-        println!("host: {line}")
+        println!("old: {line}")
     })
     .map_err(|problem| problem.message)?;
+    let shut = alone(&tag, &entry.dir).ok_or("the server's rule")?;
+    println!("CREATED \"{}\" for its maker alone: {shut}", entry.name);
+    if !shut {
+        return Err("the server was not made as before 0.6.0".to_string());
+    }
+    Ok(())
+}
+
+/// What the window does the first time its Servers page shows since 0.6.0: the servers made
+/// before open to the club, once.
+fn open() -> Result<(), String> {
+    let tag = build()?;
+    for (when, again) in [("BEFORE", false), ("AFTER", true)] {
+        if again {
+            println!("OPENED {}", servers::open_made_before(&tag));
+        }
+        for entry in servers::list() {
+            println!(
+                "{when} \"{}\": for its maker alone: {}",
+                entry.name,
+                alone(&tag, &entry.dir).unwrap_or(false)
+            );
+        }
+    }
+    println!("OPENED AGAIN {}", servers::open_made_before(&tag));
+    Ok(())
+}
+
+fn host(name: &str) -> Result<(), String> {
+    let player = player()?;
+    let tag = build()?;
+    // A listed server of that name is hosted again (one `old` made); otherwise one is made,
+    // open to the club.
+    let entry = match servers::list().into_iter().find(|e| e.name == name) {
+        Some(entry) => entry,
+        None => {
+            let config = config::Config::read(&club::root()).map_err(|e| e.to_string())?;
+            let spec = servers::NewServer {
+                name: name.to_owned(),
+                ..Default::default()
+            };
+            let clock = Instant::now();
+            let entry = servers::create(&spec, &tag, &config.hosting, &|line| {
+                println!("host: {line}")
+            })
+            .map_err(|problem| problem.message)?;
+            println!(
+                "CREATED in {} s, open to the club: {}",
+                clock.elapsed().as_secs(),
+                !spec.friends_only
+            );
+            entry
+        }
+    };
     println!(
-        "CREATED in {} s, open to the club: {}",
-        clock.elapsed().as_secs(),
-        !spec.friends_only
+        "HOSTING \"{}\" for its maker alone: {}",
+        entry.name,
+        alone(&tag, &entry.dir).unwrap_or(false)
     );
     let port = servers::port_of(&entry.dir).ok_or("the server's port")?;
     // With `HORIZON_TEST_LOOPBACK=1` the server listens on this computer alone

@@ -795,6 +795,56 @@ fn mode_command(changes: &[(&str, String)], applied: &Applied) -> Option<String>
         .map(|(_, mode)| format!("gamemode {mode} @a"))
 }
 
+/// The file in the launcher's data folder that says the servers made before 0.6.0 were dealt
+/// with here. It names them, one a line.
+const OPENED: &str = "servers-opened";
+
+/// Servers made before 0.6.0 were "friends only" before anyone chose it: only their maker could
+/// join them. The first time the Servers page shows, or a server runs, since 0.6.0, each one
+/// listed here is opened to the club, once; one then set back to friends only in its Settings
+/// stays so. One that could not be opened keeps its rule, and the same switch. How many opened.
+pub fn open_made_before(tag: &str) -> usize {
+    let mark = backend::data_dir().join(OPENED);
+    if mark.is_file() {
+        return 0;
+    }
+    let entries = list();
+    let opened = open_listed(&entries, &|dir| {
+        set_config(tag, dir, &[("server.whitelist", "false".to_string())]).map(|_| ())
+    });
+    // Written after, whatever opened: a server that could not be opened is not tried again
+    // at every start, and one set back to friends only since is never opened twice.
+    let mut text = String::new();
+    for entry in &entries {
+        let _ = writeln!(text, "{}", entry.dir.display());
+    }
+    if let Err(why) = fs::write(&mark, text) {
+        eprintln!(
+            "Horizon launcher: could not write {}: {why}",
+            mark.display()
+        );
+    }
+    opened
+}
+
+/// Whether a server's `server.toml` keeps strangers out (`[server] whitelist`).
+fn keeps_strangers_out(dir: &Path) -> bool {
+    fs::read_to_string(dir.join("server.toml"))
+        .ok()
+        .and_then(|text| toml::from_str::<toml::Value>(&text).ok())
+        .and_then(|config| config.get("server")?.get("whitelist")?.as_bool())
+        .unwrap_or(false)
+}
+
+/// Each of `entries` whose rule keeps strangers out, opened through `open`: how many it opened.
+fn open_listed(entries: &[Entry], open: &dyn Fn(&Path) -> Result<(), Problem>) -> usize {
+    entries
+        .iter()
+        .filter(|entry| keeps_strangers_out(&entry.dir))
+        .filter(|entry| open(&entry.dir).is_ok())
+        .count()
+}
+
 /// A list file's names (`whitelist.json`, `ops.json`, `banned-players.json`), as vanilla writes them.
 pub fn names(dir: &Path, file: &str) -> Vec<String> {
     fs::read_to_string(dir.join(file))

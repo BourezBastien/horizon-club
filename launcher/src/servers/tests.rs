@@ -22,6 +22,7 @@ fn create_asks_init_and_config_set() {
         world: World::New {
             seed: " 12345 ".into(),
         },
+        friends_only: true,
         players: vec!["Alex".into(), "Steve".into()],
         ..NewServer::default()
     };
@@ -393,4 +394,45 @@ fn a_new_game_mode_reaches_the_players_on_a_running_server() {
         ),
         None
     );
+}
+
+/// A server made before 0.6.0, whose rule kept strangers out, is opened; one already open, or
+/// made since without the rule, is left alone; one that could not be opened counts for none.
+#[test]
+fn only_the_servers_that_keep_strangers_out_are_opened() {
+    let dir = scratch("opened");
+    let server = |name: &str, rule: &str| {
+        let folder = dir.join(name);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(
+            folder.join("server.toml"),
+            format!("[server]\nport = 25565\n{rule}"),
+        )
+        .unwrap();
+        folder
+    };
+    let mut entries = vec![
+        Entry {
+            name: "Before".into(),
+            dir: server("before", "whitelist = true\n"),
+        },
+        Entry {
+            name: "Since".into(),
+            dir: server("since", "whitelist = false\n"),
+        },
+        Entry {
+            name: "No rule".into(),
+            dir: server("none", ""),
+        },
+    ];
+    let mut opened = Vec::new();
+    let count = open_listed(&entries, &|dir| {
+        opened.push(dir.to_path_buf());
+        Ok(())
+    });
+    assert_eq!(count, 1);
+    assert_eq!(opened, [entries[0].dir.clone()]);
+    entries.truncate(1);
+    assert_eq!(open_listed(&entries, &|_| Err(Problem::plain("no"))), 0);
+    let _ = fs::remove_dir_all(&dir);
 }

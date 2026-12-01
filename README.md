@@ -57,6 +57,7 @@ Une seule fois, dans le dossier du club : télécharger le nouveau `HorizonClubS
 - L'installateur finit en jaune, « les fichiers du jeu n'ont pas pu être préparés » : rouvrir le programme reprend là où il s'est arrêté. La ligne rouge dit pourquoi. Un dossier ouvert par `\\localhost\…` ne peut pas être préparé (Java n'y lit pas les fichiers du jeu) : ouvrir le partage par son vrai nom, `\\serveur\Horizon`.
 - Le jeu ou un serveur met des minutes à démarrer (la page « Mojang Studios » reste longtemps) : le jeu n'arrive pas à lire son fichier unique, `horizon-data.bin`, et ouvre 22 000 fichiers sur le réseau à la place. `check` le dit. Rouvrir l'installateur dans le dossier du club, par le réseau, réécrit ce fichier.
 - Les serveurs des autres élèves sont « Hors ligne » et « Rejoindre » ne fait rien : c'est le pare-feu du poste qui les héberge. Y ouvrir `HorizonClub.exe` une fois avec un compte administrateur (geste 2). Le créateur d'un serveur entre toujours chez lui, même bloqué : son cas ne dit rien.
+- Les serveurs créés avant la 0.6.0 n'acceptaient que leur créateur et ses amis, sans que personne l'ait choisi. Depuis cette version, chacun s'ouvre à tout le club la première fois que son créateur ouvre la page Serveurs (ou le démarre) ; rien à faire.
 - Un serveur hébergé n'apparaît pas chez les autres : il n'est annoncé que pendant qu'il tourne, et l'onglet Multijoueur se rafraîchit toutes les 5 secondes, à son ouverture aussi.
 - Un launcher qui plante laisse un rapport dans `%LOCALAPPDATA%\HorizonClub\launcher\crash-reports\`.
 

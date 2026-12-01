@@ -511,6 +511,8 @@ impl Launcher {
                     if args[0] == "start" {
                         log(tr("A new world takes a minute the first time").into());
                     }
+                    // A server made before 0.6.0 opens to the club before it runs.
+                    servers::open_made_before(&tag);
                     servers::run_managed(&tag, &dir, &args, log)
                 }
                 _ => servers::run_streamed(&tag, &dir, &args, log),
@@ -628,7 +630,12 @@ impl Launcher {
             }
             None => {
                 let dirs: Vec<PathBuf> = self.servers.list.iter().map(|e| e.dir.clone()).collect();
+                // Servers made before 0.6.0 open to the club here, the first time the page shows.
+                let tag = self.selected().map(str::to_owned);
                 std::thread::spawn(move || {
+                    if let Some(tag) = &tag {
+                        servers::open_made_before(tag);
+                    }
                     let all = dirs
                         .into_iter()
                         .map(|d| {
@@ -1062,6 +1069,8 @@ impl Launcher {
                 }
             }
             log("A new world takes a minute the first time".into());
+            // A server made before 0.6.0 opens to the club before it runs.
+            servers::open_made_before(&tag);
             servers::run_managed(&tag, &dir, &["start"], log).map(|_| String::new())
         });
     }
