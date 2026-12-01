@@ -113,6 +113,8 @@ pub(super) enum Event {
         backups: Vec<Backup>,
     },
     Applied(Result<Applied, Problem>),
+    /// The servers made before 0.6.0 were dealt with: how many just opened to the club.
+    Opened(usize),
     Pvp(Option<bool>),
     /// Who else has the launcher open, and the hosted servers announced now.
     Network {
@@ -606,7 +608,12 @@ impl Launcher {
                     .filter(|d| **d != dir)
                     .cloned()
                     .collect();
+                // Servers made before 0.6.0 open to the club here, the first time the page shows.
+                let tag = self.selected().map(str::to_owned);
                 std::thread::spawn(move || {
+                    if let Some(tag) = &tag {
+                        let _ = tx.send(Event::Opened(servers::open_made_before(tag)));
+                    }
                     let api = servers::Api::open(&dir);
                     let status = api
                         .as_ref()
@@ -634,7 +641,7 @@ impl Launcher {
                 let tag = self.selected().map(str::to_owned);
                 std::thread::spawn(move || {
                     if let Some(tag) = &tag {
-                        servers::open_made_before(tag);
+                        let _ = tx.send(Event::Opened(servers::open_made_before(tag)));
                     }
                     let all = dirs
                         .into_iter()
@@ -899,6 +906,13 @@ impl Launcher {
                     Err(e) => s.problem = Some(Problem::plain(e)),
                 }
                 true
+            }
+            Event::Opened(opened) => {
+                // One that just opened shows its new rule.
+                if opened > 0 {
+                    self.load_details();
+                }
+                opened > 0
             }
             Event::Applied(result) => {
                 s.applying = false;
