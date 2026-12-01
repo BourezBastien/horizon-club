@@ -4,10 +4,12 @@
 //!
 //! A slot (`<data>\run\<key>\`) belongs to one game home; its lock is held until the game exits.
 //! It holds the build's program and everything beside it but its prepared files (`.local`, which
-//! `--resources` names where they are). On a share a copy is seconds of network, so the build is
-//! copied only when the slot doesn't hold it: the slot keeps a record of what it was given, and
-//! the build is read again at each start to see whether it changed (a folder beside the program
-//! is known again by its own time alone, not by what is inside it).
+//! `--resources` names where they are) and what only its preparer reads: the sources of its
+//! exporters and its tools, two thousand small files that no game loads, which over a school's
+//! network took longer to copy than the game itself. On a share a copy is seconds of network, so
+//! the build is copied only when the slot doesn't hold it: the slot keeps a record of what it was
+//! given, and the build is read again at each start to see whether it changed (a folder beside the
+//! program is known again by its own time alone, not by what is inside it).
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::ffi::OsStr;
@@ -21,13 +23,19 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// The mark of the game's command ([`mark`]): the folder of the build it runs, as the club root
 /// spells it. The launcher's own: [`stage_in`] takes it off before anything starts.
 const SOURCE: &str = "HORIZON_RUNTIME_SOURCE";
-/// The build's prepared files: the one thing beside the program that stays on the share.
-const NOT_STAGED: &str = ".local";
+/// The build's prepared files, and what only its preparer reads: the sources of its exporters
+/// (`mods`, `crates`) and its tools. None of it stays on a PC that only plays.
+const NOT_STAGED: [&str; 4] = [".local", "tools", "mods", "crates"];
 /// The slot's lock, and what it holds.
 const LOCK: &str = "run.lock";
 const RECORD: &str = "staged.json";
 /// The folder of a slot the build is copied into.
 const GAME: &str = "game";
+
+/// Whether the build's entry `name` is copied into a slot.
+fn staged(name: &OsStr) -> bool {
+    !NOT_STAGED.iter().any(|left| name == OsStr::new(left))
+}
 
 /// Marks the game's command with the folder of the build it runs (`backend::client_command`):
 /// [`stage`] stages that command and no other.
@@ -193,14 +201,15 @@ impl Stamped {
 }
 
 /// The build folder's entries, by name, each asked for itself (not read off the folder's listing,
-/// which lags behind a file still being written).
+/// which lags behind a file still being written): what a slot holds.
 fn listing(source: &Path) -> io::Result<Vec<Entry>> {
     let mut entries = Vec::new();
     for entry in fs::read_dir(source)? {
-        let path = entry?.path();
-        if path.file_name() == Some(OsStr::new(NOT_STAGED)) {
+        let entry = entry?;
+        if !staged(&entry.file_name()) {
             continue;
         }
+        let path = entry.path();
         let meta = fs::metadata(&path)?;
         entries.push(Entry {
             name: path
@@ -245,7 +254,7 @@ fn copy(source: &Path, game: &Path) -> io::Result<()> {
     // it beside the game on integrated graphics.
     for entry in fs::read_dir(source)? {
         let entry = entry?;
-        if entry.file_name() == crate::backend::CLIENT || entry.file_name() == NOT_STAGED {
+        if entry.file_name() == crate::backend::CLIENT || !staged(&entry.file_name()) {
             continue;
         }
         let to = game.join(entry.file_name());
@@ -264,7 +273,7 @@ mod tests {
     use std::time::Duration;
 
     /// A build on the club's share: the game's program, a library it loads beside itself, a
-    /// folder, and its prepared files.
+    /// folder, its prepared files, and what only its preparer reads.
     fn fake_build(at: PathBuf) -> PathBuf {
         fs::create_dir_all(at.join(".local/horizon-client/26.3")).unwrap();
         fs::create_dir_all(at.join("LICENSES")).unwrap();
@@ -272,6 +281,15 @@ mod tests {
         fs::write(at.join("dxcompiler.dll"), b"dxc").unwrap();
         fs::write(at.join("LICENSES/dxc.txt"), b"notice").unwrap();
         fs::write(at.join(".local/horizon-client/26.3/res.json"), b"{}").unwrap();
+        fs::write(at.join("research-lock.json"), b"{}").unwrap();
+        for source in [
+            "tools/lab.py",
+            "mods/horizon/src/test/java/Oracle.java",
+            "crates/horizon-prepare/src/lib.rs",
+        ] {
+            fs::create_dir_all(at.join(source).parent().unwrap()).unwrap();
+            fs::write(at.join(source), b"source").unwrap();
+        }
         at
     }
 
@@ -320,9 +338,9 @@ mod tests {
     }
 
     /// Play copies the build into its slot once: its program, what sits beside it and its
-    /// folders, without the prepared files. While the build stays as it is and the slot keeps
-    /// every file, nothing is copied again; a file of the slot gone, or one the supervisor
-    /// replaced, is copied, and what the build no longer has goes.
+    /// folders, without the prepared files and what only the preparer reads. While the build
+    /// stays as it is and the slot keeps every file, nothing is copied again; a file of the slot
+    /// gone, or one the supervisor replaced, is copied, and what the build no longer has goes.
     #[test]
     fn a_build_is_copied_once_and_again_only_when_it_changes() {
         let root = tempfile::tempdir().unwrap();
@@ -366,10 +384,13 @@ mod tests {
         );
         assert_eq!(fs::read(game.join("dxcompiler.dll")).unwrap(), b"dxc");
         assert_eq!(fs::read(game.join("LICENSES/dxc.txt")).unwrap(), b"notice");
-        assert!(
-            !game.join(".local").exists(),
-            "prepared files stay on the share"
-        );
+        assert_eq!(fs::read(game.join("research-lock.json")).unwrap(), b"{}");
+        for left in NOT_STAGED {
+            assert!(
+                !game.join(left).exists(),
+                "{left} stays on the share: no game reads it"
+            );
+        }
         drop(lock);
 
         // The same build: the slot is left as it is, down to a file nobody else would keep.
