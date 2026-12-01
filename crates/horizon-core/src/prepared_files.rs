@@ -18,15 +18,14 @@
 //! name, a drive mapped to it, the server's address, a name local to the
 //! server. Read by another spelling than it was written with, the same 22,000
 //! files were opened again, over the network. So the file keeps the folder's
-//! identity too (its volume's number and its own), and a reader that finds the
-//! same folder uses the file. A file of version 2 keeps its path alone, byte
-//! for byte.
+//! identity too ([`Folder`]), and a reader that finds the same folder uses the
+//! file. A file of version 2 keeps its path alone, byte for byte.
 //!
 //! Layout, little-endian, every part 8-aligned:
 //! - `HZDATA\0\0`, the version (u32), the file count (u32), the lengths (u64)
 //!   of the root's path, of `horizon-resources.json` and of the name pool;
-//! - (version 3) the root folder's identity: its volume's number and its file
-//!   number (u64 each), zeros when the file system gives none;
+//! - (version 3) the root folder's identity: three numbers (u64 each), zeros
+//!   when the file system gives none;
 //! - the root's canonical path and the bytes of `horizon-resources.json`;
 //! - the entries, in name order: name offset (u32) and length (u32) in the
 //!   pool, data offset (u64, from the start of the file) and length (u64);
@@ -55,8 +54,8 @@ const VERSION: u32 = 3;
 /// A file of version 2 (`worldgen/structure` in, the root's path alone) is read as well.
 const VERSION_PATH: u32 = 2;
 const HEADER: usize = 40;
-/// What version 3 adds after the header: the root's volume and its own number.
-const IDENTITY: usize = 16;
+/// What version 3 adds after the header: the root folder's identity, three numbers.
+const IDENTITY: usize = 24;
 const ENTRY: usize = 24;
 
 /// Whether `name` (from the root) is a file this holds: under its folders,
@@ -77,37 +76,55 @@ struct Entry {
     data: (u64, u64),
 }
 
-/// A folder's identity: its volume's number and its own, as the file system
-/// gives them. One folder keeps it whatever name it is reached by, and a copy
-/// or a mirror of it has another.
+/// A folder's identity, as its file system gives it without asking the folder's
+/// name: one folder keeps it under every name it is reached by, and a copy or
+/// a mirror of it has another. On Unix, its device and its own number. On
+/// Windows, where a folder's number is had only through the system's own
+/// interfaces, the times its three top-level folders were created: a copy
+/// makes new folders, at another time, and a renamed or shared folder is still
+/// the one it was. Not the root's own time: writing this file changes it, on
+/// a file system that keeps no creation time and answers the last write.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Folder(u64, u64);
+struct Folder(u64, u64, u64);
+
+/// The folders whose creation times are a root's identity on Windows.
+const IDENTITY_FOLDERS: [&str; 3] = ["data", "assets", "worldgen"];
 
 impl Folder {
     /// What no folder is: a file system that gives none, or the same to all.
-    const NONE: Self = Self(0, 0);
+    const NONE: Self = Self(0, 0, 0);
 
     /// `root`'s identity, when its file system gives it one.
     fn of(root: &Path) -> Option<Self> {
         folder_of(root).filter(|folder| *folder != Self::NONE)
+    }
+
+    /// The identity as the file keeps it.
+    fn in_bytes(bytes: &[u8]) -> Self {
+        let number = |at: usize| u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
+        Self(number(0), number(8), number(16))
     }
 }
 
 #[cfg(windows)]
 fn folder_of(root: &Path) -> Option<Folder> {
     use std::os::windows::fs::MetadataExt;
-    let meta = fs::metadata(root).ok()?;
-    Some(Folder(
-        meta.volume_serial_number()? as u64,
-        meta.file_index()?,
-    ))
+    let created = |folder: &str| {
+        fs::metadata(root.join(folder))
+            .ok()
+            .map(|meta| meta.creation_time())
+    };
+    let [data, assets, worldgen] = IDENTITY_FOLDERS.map(created);
+    let folder = Folder(data?, assets?, worldgen?);
+    // A file system that keeps no creation time gives none.
+    (folder.0 != 0 && folder.1 != 0 && folder.2 != 0).then_some(folder)
 }
 
 #[cfg(unix)]
 fn folder_of(root: &Path) -> Option<Folder> {
     use std::os::unix::fs::MetadataExt;
     let meta = fs::metadata(root).ok()?;
-    Some(Folder(meta.dev(), meta.ino()))
+    Some(Folder(meta.dev(), meta.ino(), 0))
 }
 
 #[cfg(not(any(windows, unix)))]
@@ -122,7 +139,7 @@ fn written_for(folder: Folder, path: &[u8], root: &Path) -> io::Result<bool> {
     if Folder::of(root).is_some_and(|now| now == folder) {
         return Ok(true);
     }
-    Ok(path == *fs::canonicalize(root)?.as_os_str().as_encoded_bytes())
+    Ok(path == fs::canonicalize(root)?.as_os_str().as_encoded_bytes())
 }
 
 /// An open `horizon-data.bin`.
@@ -208,10 +225,7 @@ impl PreparedFiles {
         let written_folder = if identity_len == 0 {
             Folder::NONE
         } else {
-            Folder(
-                u64::from_le_bytes(written_folder[..8].try_into().unwrap()),
-                u64::from_le_bytes(written_folder[8..].try_into().unwrap()),
-            )
+            Folder::in_bytes(written_folder)
         };
         let (written_root, rest) = rest.split_at(pad(root_len) as usize);
         let (source, rest) = rest.split_at(pad(source_len) as usize);
@@ -391,6 +405,7 @@ pub fn write_with_readers(root: &Path, readers: usize) -> io::Result<()> {
         }
         out.write_all(&identity.0.to_le_bytes())?;
         out.write_all(&identity.1.to_le_bytes())?;
+        out.write_all(&identity.2.to_le_bytes())?;
         write_padded(&mut out, root_bytes)?;
         write_padded(&mut out, &source)?;
         let (mut name_at, mut data_at) = (0u32, data_start);
@@ -713,12 +728,25 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
-    /// `root`, by another name: the same folder, renamed.
+    /// `root`, by another name: the same folder, renamed. On Windows a virus
+    /// scanner may still hold the folder a moment after a file of it was
+    /// written: the rename is tried again until it lets go.
     fn renamed(root: &Path, tag: &str) -> PathBuf {
         let elsewhere =
             std::env::temp_dir().join(format!("hz-prepared-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&elsewhere);
-        fs::rename(root, &elsewhere).unwrap();
+        let mut waits = 0;
+        loop {
+            match fs::rename(root, &elsewhere) {
+                Ok(()) => break,
+                Err(e) if waits < 40 => {
+                    waits += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                    eprintln!("Horizon: {e}");
+                }
+                Err(e) => panic!("{e}"),
+            }
+        }
         elsewhere
     }
 
@@ -735,7 +763,10 @@ mod tests {
             .unwrap()
             .expect("the same folder by another name");
         assert_eq!(
-            files.read("data/minecraft/recipe/stick.json").unwrap().unwrap(),
+            files
+                .read("data/minecraft/recipe/stick.json")
+                .unwrap()
+                .unwrap(),
             b"{\"stick\":1}"
         );
         fs::remove_dir_all(&elsewhere).unwrap();
