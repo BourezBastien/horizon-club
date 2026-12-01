@@ -102,7 +102,7 @@ fn host(name: &str) -> Result<(), String> {
     let mut announced = Instant::now() - Duration::from_secs(3600);
     let mut up: Option<Instant> = None;
     let mut joined: Option<(String, Instant)> = None;
-    while joined.is_none_or(|(_, at)| at.elapsed() < STAY) {
+    while joined.as_ref().is_none_or(|(_, at)| at.elapsed() < STAY) {
         if stop_asked() {
             println!("STOP asked");
             break;
@@ -206,7 +206,7 @@ fn join() -> Result<(), String> {
     let game = backend::spawn(backend::prepare_command(command)?, tx)?;
     let mut inside: Option<Instant> = None;
     let mut gone = false;
-    while inside.is_none_or(|at| at.elapsed() < STAY) {
+    while inside.as_ref().is_none_or(|at| at.elapsed() < STAY) {
         if clock.elapsed() > PATIENCE {
             return Err("the game did not get in".to_string());
         }

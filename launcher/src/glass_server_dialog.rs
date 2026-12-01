@@ -6,8 +6,8 @@
 //! `club.toml` ([hosting] eula_accepted), and a server that may not run says so instead.
 use super::*;
 use crate::glass_ui::{self as ui, white};
-use crate::servers::NewServer;
 use gpui::{img, ImageFormat};
+use horizon_launcher::servers::NewServer;
 use horizon_theme::glass::{fill, ink, radius};
 use std::sync::{Arc, LazyLock};
 

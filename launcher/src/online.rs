@@ -92,7 +92,7 @@ impl Watch {
 
 /// A launcher's own watch of the announced servers, and of who has the launcher open: the
 /// window's thread and the servers' page read each.
-fn watch_of(slot: &'static OnceLock<Mutex<Watch>>) -> std::sync::MutexGuard<'static, Watch> {
+fn watch_of(slot: &OnceLock<Mutex<Watch>>) -> std::sync::MutexGuard<'_, Watch> {
     slot.get_or_init(|| Mutex::new(Watch::default()))
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
