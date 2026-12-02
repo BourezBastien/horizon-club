@@ -1075,11 +1075,12 @@ mod machine {
     const COMMON_DESKTOP: i32 = 0x19;
     const COMMON_APPDATA: i32 = 0x23;
     const TOKEN_QUERY: u32 = 0x0008;
+    /// What a token says of who opened the program ([`session`]), and of whether it has the
+    /// administrator's rights ([`elevated`]).
     const TOKEN_ELEVATION_TYPE: u32 = 18;
-    /// Who opened the program: no administrator, an administrator whose rights Windows holds
-    /// back until they are asked for, an administrator with their rights.
+    const TOKEN_ELEVATION: u32 = 20;
+    /// What a token says of who opened the program when it is no administrator's ([`session`]).
     const NOT_ADMINISTRATOR: u32 = 1;
-    const ADMINISTRATOR_WITH_RIGHTS: u32 = 2;
     /// `ShellExecuteExW`: the process is handed over, says nothing itself, and is waited for.
     const SEE_MASK_NOCLOSEPROCESS: u32 = 0x40;
     const SEE_MASK_NOASYNC: u32 = 0x100;
@@ -1239,8 +1240,9 @@ mod machine {
         }
     }
 
-    /// Who opened the program ([`NOT_ADMINISTRATOR`], or an administrator's).
-    fn session() -> Option<u32> {
+    /// What Windows says of this process's token for `class`, which it answers with one number.
+    /// None when it says nothing.
+    fn asked_of_token(class: u32) -> Option<u32> {
         let mut token: Handle = std::ptr::null_mut();
         // SAFETY: the process is this one, the access is reading, and `token` takes the handle
         // `OpenProcessToken` gives, which is closed after.
@@ -1248,29 +1250,37 @@ mod machine {
             if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
                 return None;
             }
-            let mut kind = 0u32;
+            let mut said = 0u32;
             let mut needed = 0u32;
             let found = GetTokenInformation(
                 token,
-                TOKEN_ELEVATION_TYPE,
-                (&mut kind as *mut u32).cast(),
+                class,
+                (&mut said as *mut u32).cast(),
                 u32::BITS / 8,
                 &mut needed,
             );
             CloseHandle(token);
-            (found != 0).then_some(kind)
+            (found != 0).then_some(said)
         }
     }
 
-    /// Whether an administrator opened the program: one whose rights Windows holds back counts,
-    /// since Windows can ask them to confirm.
-    pub fn administrator() -> bool {
-        session().is_some_and(|kind| kind != NOT_ADMINISTRATOR)
+    /// Who opened the program ([`NOT_ADMINISTRATOR`], or an administrator's).
+    fn session() -> Option<u32> {
+        asked_of_token(TOKEN_ELEVATION_TYPE)
     }
 
-    /// Whether the program runs with the administrator's rights.
+    /// Whether an administrator opened the program: one whose rights Windows holds back counts,
+    /// since Windows can ask them to confirm. So does one whose rights Windows never holds back
+    /// ([`elevated`]).
+    pub fn administrator() -> bool {
+        elevated() || session().is_some_and(|kind| kind != NOT_ADMINISTRATOR)
+    }
+
+    /// Whether the program runs with the administrator's rights. Read from the token itself, not
+    /// from who opened the program: where Windows never asks (its `EnableLUA` is off, as on a
+    /// GitHub runner), an administrator's token says no kind and has the rights.
     pub fn elevated() -> bool {
-        session() == Some(ADMINISTRATOR_WITH_RIGHTS)
+        asked_of_token(TOKEN_ELEVATION).is_some_and(|rights| rights != 0)
     }
 
     /// This program's place on the desktop every account of the PC sees.
