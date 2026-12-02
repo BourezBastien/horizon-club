@@ -54,16 +54,6 @@ jobs:
         run: |
           cargo test --manifest-path launcher/Cargo.toml
           (cd launcher/bootstrap && cargo test)
-      - name: The firewall, for real
-        # The rules are read as a machine's firewall keeps them, the program that sets a PC up
-        # takes away a rule that stops the club's program, and a program is run once with the
-        # administrator's rights (launcher/src/firewall.rs): this machine has them and asks
-        # nobody, and is thrown away after. The program is built without a window to talk in, so
-        # that what goes wrong is said in the log. Right after the tests, whose build it reuses:
-        # a red here is known before the programs are built.
-        run: |
-          (cd launcher/bootstrap && cargo build --locked)
-          HORIZON_FIREWALL_SETUP="$(cygpath -w "$PWD/launcher/bootstrap/target/debug/HorizonClub.exe")" cargo test --manifest-path launcher/Cargo.toml --lib -- --ignored --nocapture firewall::tests
       - name: The programs
         run: |
           cargo build --release --locked --manifest-path launcher/Cargo.toml --bin HorizonClubLauncher --bin club-admin
@@ -80,6 +70,16 @@ jobs:
           path: out
           # Only to hand the programs over to the computer that tries them.
           retention-days: 3
+      - name: The firewall, for real
+        # The rules are read as a machine's firewall keeps them, the program that sets a PC up
+        # takes away a rule that stops the club's program, and a program is run once with the
+        # administrator's rights (launcher/src/firewall.rs): this machine has them and asks
+        # nobody, and is thrown away after. The program is built without a window to talk in, so
+        # that what goes wrong is said in the log. After the programs were handed over (it reuses
+        # the tests' build): a red here still leaves them to try.
+        run: |
+          (cd launcher/bootstrap && cargo build --locked)
+          HORIZON_FIREWALL_SETUP="$(cygpath -w "$PWD/launcher/bootstrap/target/debug/HorizonClub.exe")" cargo test --manifest-path launcher/Cargo.toml --lib -- --ignored --nocapture firewall::tests
       - name: The engine's tests of the game's data file
         # The file every start reads first (crates/horizon-core), and the resource layer that
         # lists and stamps from it (crates/horizon-assets): their tests, without building

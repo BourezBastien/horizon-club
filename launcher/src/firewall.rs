@@ -126,12 +126,27 @@ mod windows {
                 return;
             }
         }
-        if let Err(why) = ask_administrator(&programs, ports) {
-            line(why);
+        let asked = ask_administrator(&programs, ports);
+        if let Err(why) = &asked {
+            line(why.clone());
         }
-        let open = rules()
-            .ok()
-            .is_some_and(|rules| judged(&rules, &programs, ports));
+        let reached = || {
+            rules()
+                .ok()
+                .is_some_and(|rules| judged(&rules, &programs, ports))
+        };
+        // Windows writes the rules it was given a moment after it took them: they are waited
+        // for when the program ran, and read once when nothing did.
+        let open = match asked {
+            Err(_) => reached(),
+            Ok(()) => (0..25).any(|_| {
+                let open = reached();
+                if !open {
+                    std::thread::sleep(std::time::Duration::from_millis(200));
+                }
+                open
+            }),
+        };
         if open {
             line(tr("The firewall now lets the other students in.").to_owned());
             kept(None);
@@ -408,15 +423,6 @@ mod tests {
                 let _ = netsh(&["advfirewall", "firewall", "delete", "rule", &rule]);
             }
         };
-        let rules_of = || {
-            let sought = program.to_lowercase();
-            let rules: Vec<String> = super::windows::rules()
-                .unwrap()
-                .into_iter()
-                .filter(|line| line.to_lowercase().contains(&sought))
-                .collect();
-            rules.join("\n")
-        };
         // What this try makes, as Windows keeps it: the club's rules and those naming the
         // program. The machine's own rules are left out: a runner's already let these ports in
         // for every program, and they are not the club's.
@@ -430,10 +436,36 @@ mod tests {
                 })
                 .collect::<Vec<String>>()
         };
-        let reach = || {
-            let ours = ours();
-            println!("judged by:\n{}", ours.join("\n"));
-            judged(&ours, &[PathBuf::from(program)], ports)
+        let open = |lines: &[String]| judged(lines, &[PathBuf::from(program)], ports);
+        let naming = |lines: &[String]| {
+            let sought = program.to_lowercase();
+            lines
+                .iter()
+                .any(|line| line.to_lowercase().contains(&sought))
+        };
+        // What netsh says of the club's rule, for a failure to show.
+        let shown = |name: &str| {
+            let (taken, said) = netsh(&[
+                "advfirewall",
+                "firewall",
+                "show",
+                "rule",
+                &format!("name={name}"),
+            ]);
+            format!("ok {taken}: {said}")
+        };
+        // Windows writes a rule into the registry a moment after it takes it: what is waited
+        // for, never for long.
+        let settle = |held: &dyn Fn(&[String]) -> bool| -> Vec<String> {
+            let mut lines = ours();
+            for _ in 0..200 {
+                if held(&lines) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                lines = ours();
+            }
+            lines
         };
         // The program is run as the launcher runs it: once, with the administrator's rights. Its
         // words are lost with its window: what went wrong is in its log.
@@ -464,21 +496,29 @@ mod tests {
         };
 
         clear();
+        let lines = settle(&|lines| lines.is_empty());
         assert!(
-            ours().is_empty(),
+            lines.is_empty(),
             "left on the machine:\n{}",
-            ours().join("\n")
+            lines.join("\n")
         );
-        // The program sets the machine up: the club's rule is there for these ports, and by it
-        // alone the servers are reached.
+        // The program sets the machine up: the club's rules are there, and by them alone the
+        // servers are reached.
         set_up();
-        assert!(
-            ours()
-                .iter()
-                .any(|line| line.contains(&format!("LPort={}-{}", ports.0, ports.1))),
-            "no rule of the club for these ports"
+        let lines = settle(&open);
+        println!(
+            "the club's rules as Windows keeps them:\n{}",
+            lines.join("\n")
         );
-        assert!(reach(), "the club's rules let nobody in");
+        assert!(
+            open(&lines),
+            "the club's rules let nobody in. Read:\n{}\nnetsh: {}\nrules read in all: {}",
+            lines.join("\n"),
+            shown("Horizon Club - hosted servers"),
+            super::windows::rules()
+                .map(|rules| rules.len())
+                .unwrap_or(0)
+        );
         // Windows is told to stop the program, as a student's Cancel tells it: under a plain
         // name, and under one with spaces in it, as the ones Windows writes have (Node.js' is
         // "Node.js JavaScript Runtime").
@@ -498,24 +538,28 @@ mod tests {
                 &format!("program={program}"),
             ]);
             assert!(done, "netsh said: {said}");
+            let lines = settle(&|lines| !open(lines));
             assert!(
-                !reach(),
-                "a rule that stops wins over the rules that let in"
+                !open(&lines),
+                "a rule that stops wins over the rules that let in:\n{}",
+                lines.join("\n")
             );
         }
         // Asked again: no rule names the program, and the ports are let in still.
         set_up();
+        let lines = settle(&|lines| !naming(lines) && open(lines));
         assert!(
-            rules_of().is_empty(),
+            !naming(&lines),
             "a rule still names the program:\n{}",
-            rules_of()
+            lines.join("\n")
         );
-        assert!(reach(), "still shut, by:\n{}", ours().join("\n"));
+        assert!(open(&lines), "still shut, by:\n{}", lines.join("\n"));
         clear();
+        let lines = settle(&|lines| lines.is_empty());
         assert!(
-            ours().is_empty(),
+            lines.is_empty(),
             "left on the machine:\n{}",
-            ours().join("\n")
+            lines.join("\n")
         );
         let _ = std::fs::remove_dir_all(&folder);
     }
