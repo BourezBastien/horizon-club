@@ -529,11 +529,6 @@ mod tests {
             if done {
                 return Ok(());
             }
-            let profiles = networks
-                .split(',')
-                .map(|network| format!("{}{}", network[..1].to_ascii_uppercase(), &network[1..]))
-                .collect::<Vec<String>>()
-                .join(",");
             let asked = std::process::Command::new("powershell")
                 .args([
                     "-NoProfile",
@@ -542,19 +537,15 @@ mod tests {
                     &format!(
                         "$ErrorActionPreference = 'Stop'; try {{ \
                          New-NetFirewallRule -Name '{name}' -DisplayName '{name}' \
-                         -Direction Inbound -Action Block -Profile {profiles} \
+                         -Direction Inbound -Action Block -Profile {networks} \
                          -Program '{program}' | Out-Null }} \
                          catch {{ $_.Exception.Message; exit 1 }}"
                     ),
                 ])
                 .output()
                 .unwrap();
-            let else_said = [
-                String::from_utf8_lossy(&asked.stdout),
-                String::from_utf8_lossy(&asked.stderr),
-            ]
-            .map(|said| said.trim().to_owned())
-            .join(" ");
+            let word = |bytes: &[u8]| String::from_utf8_lossy(bytes).trim().to_owned();
+            let else_said = vec![word(&asked.stdout), word(&asked.stderr)].join(" ");
             if asked.status.success() {
                 println!("netsh said: {said}\nthe rule was made by PowerShell's own cmdlets");
                 Ok(())
@@ -590,7 +581,6 @@ mod tests {
             "left on the machine:\n{}",
             lines.join("\n")
         );
-        let _ = std::fs::remove_dir_all(&folder);
     }
 
     /// For real too, on the same machine: a program is run once with the administrator's rights
