@@ -356,9 +356,9 @@ mod tests {
 
     /// For real, on a machine whose tests run with the administrator's rights (a runner's: the
     /// try's workflow names, in `HORIZON_FIREWALL_SETUP`, the program that sets a PC up, built
-    /// without a window to talk in): the rules as they stand say whether a server is reachable,
-    /// and that program makes one Windows was told to stop reachable again. It changes that
-    /// machine's firewall.
+    /// without a window to talk in): by the rules that program makes, as Windows keeps them, a
+    /// server is reached; rules that stop it, as a student's Cancel makes Windows write them,
+    /// shut it; and asked again, the program takes them away. It changes that machine's firewall.
     #[cfg(windows)]
     #[test]
     #[ignore = "changes this machine's firewall: for one that is thrown away after"]
@@ -385,11 +385,12 @@ mod tests {
                 String::from_utf8_lossy(&said.stdout).trim().to_owned(),
             )
         };
-        // Everything this try may have left on the machine.
+        // The rules this try may have left on the machine.
         let club_rules = [
             "Horizon Club - hosted servers",
             "Horizon Club - LAN discovery",
             "horizon-server.exe",
+            "Horizon Club try - stopped",
         ];
         let clear = || {
             for name in club_rules {
@@ -398,16 +399,31 @@ mod tests {
             }
         };
         let rules_of = || {
+            let sought = program.to_lowercase();
             let rules: Vec<String> = super::windows::rules()
                 .unwrap()
                 .into_iter()
-                .filter(|line| line.to_lowercase().contains(program))
+                .filter(|line| line.to_lowercase().contains(&sought))
                 .collect();
             rules.join("\n")
         };
+        // What this try makes, as Windows keeps it: the club's rules and those naming the
+        // program. The machine's own rules are left out: a runner's already let these ports in
+        // for every program, and they are not the club's.
+        let ours = || {
+            let sought = program.to_lowercase();
+            super::windows::rules()
+                .unwrap()
+                .into_iter()
+                .filter(|line| {
+                    line.contains("Name=Horizon Club - ") || line.to_lowercase().contains(&sought)
+                })
+                .collect::<Vec<String>>()
+        };
         let reach = || {
-            let rules = super::windows::rules().unwrap();
-            judged(&rules, &[PathBuf::from(program)], ports)
+            let ours = ours();
+            println!("judged by:\n{}", ours.join("\n"));
+            judged(&ours, &[PathBuf::from(program)], ports)
         };
         let set_up = || {
             let ports = format!("{}-{}", ports.0, ports.1);
@@ -430,36 +446,59 @@ mod tests {
         };
 
         clear();
-        // Nothing of the club's: the ports are shut.
-        assert!(!reach(), "let in by:\n{}", rules_of());
-        // The program sets the machine up: they are let in.
+        assert!(
+            ours().is_empty(),
+            "left on the machine:\n{}",
+            ours().join("\n")
+        );
+        // The program sets the machine up: the club's rule is there for these ports, and by it
+        // alone the servers are reached.
         set_up();
         assert!(
-            reach(),
-            "still shut, the rules about the program:\n{}",
+            ours()
+                .iter()
+                .any(|line| line.contains(&format!("LPort={}-{}", ports.0, ports.1))),
+            "no rule of the club for these ports"
+        );
+        assert!(reach(), "the club's rules let nobody in");
+        // Windows is told to stop the program, as a student's Cancel tells it: under a plain
+        // name, and under one with spaces in it, as the ones Windows writes have (Node.js' is
+        // "Node.js JavaScript Runtime").
+        for (name, networks) in [
+            ("horizon-server.exe", "private,public"),
+            ("Horizon Club try - stopped", "domain"),
+        ] {
+            let (done, said) = netsh(&[
+                "advfirewall",
+                "firewall",
+                "add",
+                "rule",
+                &format!("name={name}"),
+                "dir=in",
+                "action=block",
+                &format!("profile={networks}"),
+                &format!("program={program}"),
+            ]);
+            assert!(done, "netsh said: {said}");
+            assert!(
+                !reach(),
+                "a rule that stops wins over the rules that let in"
+            );
+        }
+        // Asked again: no rule names the program, and the ports are let in still.
+        set_up();
+        assert!(
+            rules_of().is_empty(),
+            "a rule still names the program:\n{}",
             rules_of()
         );
-        // Windows is told to stop the program, as a student's Cancel tells it.
-        let (done, said) = netsh(&[
-            "advfirewall",
-            "firewall",
-            "add",
-            "rule",
-            "name=horizon-server.exe",
-            "dir=in",
-            "action=block",
-            "profile=private,public",
-            &format!("program={program}"),
-        ]);
-        assert!(done, "netsh said: {said}");
-        assert!(
-            !reach(),
-            "a rule that stops wins over the rules that let in"
-        );
-        // Asked again: the rule is gone, and the ports are let in still.
-        set_up();
-        assert!(reach(), "still stopped by:\n{}", rules_of());
+        assert!(reach(), "still shut, by:\n{}", ours().join("\n"));
         clear();
+        assert!(
+            ours().is_empty(),
+            "left on the machine:\n{}",
+            ours().join("\n")
+        );
         let _ = std::fs::remove_dir_all(&folder);
     }
 
