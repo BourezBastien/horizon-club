@@ -49,6 +49,10 @@ pub struct Rule {
     pub ports: Option<Vec<(u16, u16)>>,
     /// `Name=`, by which `netsh` finds a rule.
     pub name: String,
+    /// The line holds a field this reading cannot vouch for (a Store app's `PFN`, an interface, an
+    /// address, a system's version, a remote port, a word Windows keeps for its own), or lets
+    /// traffic in from elsewhere than the local network: nothing says the rule lets everybody in.
+    pub conditional: bool,
 }
 
 impl Rule {
@@ -65,6 +69,7 @@ impl Rule {
             service: false,
             ports: None,
             name: String::new(),
+            conditional: false,
         };
         let mut fields = 0;
         for field in line.trim_end_matches(['\0', '|']).split('|') {
@@ -94,7 +99,17 @@ impl Rule {
                     rule.ports.get_or_insert_with(Vec::new).extend(ports(value))
                 }
                 "Name" => rule.name = value.to_owned(),
-                _ => (),
+                // Where the traffic comes from: the local network only, as the club's rules say.
+                "RA4" | "RA6" | "RA42" | "RA62" => {
+                    rule.conditional |= !value.eq_ignore_ascii_case("LocalSubnet");
+                }
+                // Words about the rule, and where Windows checks it (`Defer`), and traffic
+                // through a translator's edge (`Edge`): none of them narrows it.
+                "Desc" | "EmbedCtxt" | "Defer" | "Edge" => (),
+                // A rule taken as letting everybody in must hold nothing but what is read here:
+                // Windows' rules for its own apps name the app by its package and no program, and
+                // read as being about every program they made every server look reachable.
+                _ => rule.conditional = true,
             }
         }
         if rule.profiles == 0 {
@@ -103,15 +118,18 @@ impl Rule {
         (fields > 0).then_some(rule)
     }
 
-    /// Whether the rule is about every program: the ports alone, as the club's rules are.
+    /// Whether the rule is about every program: the ports alone, as the club's rules are. It may
+    /// still be conditional ([`Rule::conditional`]).
     pub fn every_program(&self) -> bool {
         self.program.is_none() && !self.service
     }
 
-    /// Whether the rule lets the servers' `port` in on one of the `networks` ([`Rule::profiles`]
-    /// as bits).
+    /// Whether the rule surely lets the servers' `port` in on one of the `networks`
+    /// ([`Rule::profiles`] as bits): so not a [`conditional`](`Rule::conditional`) one. A rule
+    /// wrongly taken for letting nobody in costs one question more; one wrongly taken for letting
+    /// everybody in leaves the servers shut with nobody asked.
     pub fn lets_in(&self, networks: u8, port: u16) -> bool {
-        !self.block && self.lies_on(networks, port)
+        !self.block && !self.conditional && self.lies_on(networks, port)
     }
 
     /// Whether the rule stops the servers' `port` on one of the `networks`. A rule that stops
@@ -245,10 +263,12 @@ mod tests {
                 service: false,
                 ports: None,
                 name: "Node.js JavaScript Runtime".to_owned(),
+                conditional: false,
             }
         );
         let allowed = line(ALLOWED);
         assert!(!allowed.block);
+        assert!(!allowed.conditional);
         assert_eq!(allowed.profiles, PRIVATE | PUBLIC);
         assert_eq!(allowed.program.as_deref(), Some(SUPERVISOR));
         // No network named: every one. A line that holds no field names no rule.
@@ -293,6 +313,28 @@ mod tests {
             line(&other.replace("5000-5020", "IPTLSIn")).ports,
             Some(vec![])
         );
+    }
+
+    /// Windows' rules for its own apps name the app by its package, not by a program, and hold no
+    /// port: read as being about every program and every port, they made every server look
+    /// reachable on a PC of Windows 11. The line is as it was read there.
+    #[test]
+    fn a_rule_windows_made_for_one_of_its_apps_lets_nobody_else_in() {
+        let store = "v2.33|Action=Allow|Active=TRUE|Dir=In|Profile=Domain|Profile=Private|\
+                     Profile=Public|Name=Microsoft Store|Desc=Microsoft Store|\
+                     PFN=Microsoft.WindowsStore_8wekyb8bbwe|\
+                     LUOwn=S-1-5-21-3137980849-3095858480-2265963467-1001|\
+                     EmbedCtxt=Microsoft Store|Platform=2:6:2|Platform2=GTEQ|";
+        let rule = line(store);
+        assert!(rule.every_program());
+        assert!(rule.conditional);
+        assert!(!reachable(&[rule]));
+        // The club's rule lets the local network in. From anywhere else, nothing is sure.
+        let club = club("");
+        assert!(reachable(&[line(&club)]));
+        assert!(!reachable(&[line(
+            &club.replace("LocalSubnet", "Internet")
+        )]));
     }
 
     /// A server is reachable when every kind of network lets each of its ports in and nothing
