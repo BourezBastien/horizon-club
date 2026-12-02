@@ -60,8 +60,12 @@ jobs:
         # administrator's rights (launcher/src/firewall.rs): this machine has them and asks
         # nobody, and is thrown away after. The program is built without a window to talk in, so
         # that what goes wrong is said in the log. Right after the tests, whose build it reuses:
-        # a red here is known before the programs are built.
+        # a red here is known before the programs are built. Windows' firewall service is asked
+        # for first: netsh makes no rule while it is stopped, and an image may leave it stopped.
         run: |
+          sc.exe config mpssvc start= demand || true
+          sc.exe start mpssvc || true
+          sc.exe query mpssvc || true
           (cd launcher/bootstrap && cargo build --locked)
           HORIZON_FIREWALL_SETUP="$(cygpath -w "$PWD/launcher/bootstrap/target/debug/HorizonClub.exe")" cargo test --manifest-path launcher/Cargo.toml --lib -- --ignored --nocapture firewall::tests
       - name: The programs

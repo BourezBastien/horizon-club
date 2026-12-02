@@ -435,7 +435,8 @@ mod tests {
             println!("judged by:\n{}", ours.join("\n"));
             judged(&ours, &[PathBuf::from(program)], ports)
         };
-        // The program is run as the launcher runs it: once, with the administrator's rights.
+        // The program is run as the launcher runs it: once, with the administrator's rights. Its
+        // words are lost with its window: what went wrong is in its log.
         let set_up = || {
             let arguments = format!(
                 "{} {} \"{}\" {} {}-{}",
@@ -446,10 +447,19 @@ mod tests {
                 ports.0,
                 ports.1
             );
+            let ended = super::windows::elevated(Path::new(&setter), &arguments);
+            let said = std::env::var_os("LOCALAPPDATA")
+                .map(|local| {
+                    PathBuf::from(local)
+                        .join("HorizonClub")
+                        .join("bootstrap.log")
+                })
+                .and_then(|log| std::fs::read_to_string(log).ok())
+                .unwrap_or_default();
             assert_eq!(
-                super::windows::elevated(Path::new(&setter), &arguments),
+                ended,
                 Ok(0),
-                "the program that sets a PC up did not end well"
+                "the program that sets a PC up ended badly. Its log:\n{said}"
             );
         };
 
