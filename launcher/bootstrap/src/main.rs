@@ -338,8 +338,11 @@ fn set_up(exe: &Path, asked: &Asked) -> i32 {
             continue;
         }
         // Nothing may be left to take away. The launcher reads the rules again after this
-        // program, and says what is still missing.
-        let _ = netsh(&command);
+        // program, and says what is still missing; what Windows answered is in this program's
+        // log.
+        if let Err(why) = netsh(&command) {
+            log_line(&data_dir(), &why);
+        }
     }
     for command in firewall_rules(first, last, DISCOVERY_PORT) {
         if dry {
@@ -463,7 +466,8 @@ fn stopping(named: &[PathBuf], root: &Path) -> Vec<(String, String)> {
             }
         }
     }
-    // Windows writes a path in small letters.
+    // In small letters, whatever the case Windows wrote a path in: it keeps the letter of a
+    // drive in a capital.
     let names: Vec<String> = programs
         .iter()
         .flat_map(|program| [machine::unmapped(program), program.clone()])

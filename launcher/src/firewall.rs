@@ -31,7 +31,7 @@ pub fn let_servers_in(tag: &str, line: &dyn Fn(String), kept: &dyn Fn(Option<Str
 }
 
 /// Whether the hosted servers can be reached by the rules as Windows wrote them
-/// ([`firewall_rules::open`]), for the programs that listen as Windows names them
+/// ([`firewall_rules::open`]), for the programs that listen, whatever the case of their paths
 /// ([`spellings`]).
 #[cfg(any(windows, test))]
 fn judged(rules: &[String], programs: &[PathBuf], ports: (u16, u16)) -> bool {
@@ -39,13 +39,17 @@ fn judged(rules: &[String], programs: &[PathBuf], ports: (u16, u16)) -> bool {
         .iter()
         .flat_map(|program| spellings(program.as_path()))
         .collect();
-    let known = |program: &str| names.iter().any(|name| name == program);
+    // Windows keeps a path as it is spelled, the letter of a drive in a capital.
+    let known = |program: &str| {
+        let spelled = program.to_lowercase();
+        names.iter().any(|name| name.as_str() == spelled)
+    };
     let parsed: Vec<Rule> = rules.iter().filter_map(|text| Rule::parse(text)).collect();
     crate::firewall_rules::open(&parsed, &known, ports.0, ports.1)
 }
 
-/// How Windows names a program in a rule: in small letters, and by the share a mapped drive
-/// stands for as well as by its letter.
+/// How a program that listens is named to a rule, in small letters: as the launcher reaches it,
+/// and by the share a mapped drive stands for as well as by its letter.
 #[cfg(any(windows, test))]
 fn spellings(program: &Path) -> Vec<String> {
     let mut names = vec![program.to_string_lossy().to_lowercase()];
@@ -335,8 +339,7 @@ mod tests {
     const CLUB: &str = "v2.33|Action=Allow|Active=TRUE|Dir=In|Protocol=6|Profile=Domain|\
         Profile=Private|Profile=Public|LPort=25565-25575|RA4=LocalSubnet|RA6=LocalSubnet|\
         Name=Horizon Club - hosted servers|";
-    /// What Windows wrote when a student cancelled its question for the supervisor of a build,
-    /// in small letters as Windows writes a path.
+    /// What Windows writes when a student cancels its question for the supervisor of a build.
     const CANCELLED: &str = "v2.33|Action=Block|Active=TRUE|Dir=In|Protocol=6|Profile=Private|\
         Profile=Public|App=\\\\serveur\\tice\\minecraft\\core\\club-13-1472d80\\horizon-server.exe|\
         Name=horizon-server.exe|Desc=horizon-server.exe|Defer=User|";
@@ -367,11 +370,19 @@ mod tests {
             ports
         ));
         assert!(judged(&[CLUB.to_owned(), other_build], &programs, ports));
+        // Reached by a mapped drive, with capitals in its path as Windows keeps them (Node.js'
+        // rule on a PC of Windows 11 begins with « C:\program files\nodejs\ »).
+        let by_letter = CANCELLED.replace(r"\\serveur\tice\minecraft", r"W:\tice\Minecraft");
+        let server = [PathBuf::from(
+            r"W:\TICE\Minecraft\core\club-13-1472d80\horizon-server.exe",
+        )];
+        assert!(!judged(&[CLUB.to_owned(), by_letter], &server, ports));
         // The club's other ports are not these.
         assert!(!judged(&[CLUB.to_owned()], &programs, (30001, 30005)));
     }
 
-    /// Windows writes a path in small letters: both sides are read alike, accents included.
+    /// A program is matched to a rule whatever the case of its path: the launcher's spelling is
+    /// read in small letters, accents included.
     #[test]
     fn a_program_is_known_to_a_rule_whatever_the_case_of_its_path() {
         let names = spellings(Path::new(r"C:\Users\Élève\Horizon\HorizonClub.exe"));
@@ -461,6 +472,16 @@ mod tests {
         };
         // The program is run as the launcher runs it: once, with the administrator's rights. Its
         // words are lost with its window: what went wrong is in its log.
+        let log = || {
+            std::env::var_os("LOCALAPPDATA")
+                .map(|local| {
+                    PathBuf::from(local)
+                        .join("HorizonClub")
+                        .join("bootstrap.log")
+                })
+                .and_then(|path| std::fs::read_to_string(path).ok())
+                .unwrap_or_default()
+        };
         let set_up = || {
             let arguments = format!(
                 "{} {} \"{}\" {} {}-{}",
@@ -472,18 +493,11 @@ mod tests {
                 ports.1
             );
             let ended = super::windows::elevated(Path::new(&setter), &arguments);
-            let said = std::env::var_os("LOCALAPPDATA")
-                .map(|local| {
-                    PathBuf::from(local)
-                        .join("HorizonClub")
-                        .join("bootstrap.log")
-                })
-                .and_then(|log| std::fs::read_to_string(log).ok())
-                .unwrap_or_default();
             assert_eq!(
                 ended,
                 Ok(0),
-                "the program that sets a PC up ended badly. Its log:\n{said}"
+                "the program that sets a PC up ended badly. Its log:\n{}",
+                log()
             );
         };
 
@@ -545,7 +559,7 @@ mod tests {
                 .output()
                 .unwrap();
             let word = |bytes: &[u8]| String::from_utf8_lossy(bytes).trim().to_owned();
-            let else_said = vec![word(&asked.stdout), word(&asked.stderr)].join(" ");
+            let else_said = [word(&asked.stdout), word(&asked.stderr)].join(" ");
             if asked.status.success() {
                 println!("netsh said: {said}\nthe rule was made by PowerShell's own cmdlets");
                 Ok(())
@@ -570,8 +584,9 @@ mod tests {
         let lines = settle(&|lines| !naming(lines) && open(lines));
         assert!(
             !naming(&lines),
-            "a rule still names the program:\n{}",
-            lines.join("\n")
+            "a rule still names the program:\n{}\nthe set-up program's log:\n{}",
+            lines.join("\n"),
+            log()
         );
         assert!(open(&lines), "still shut, by:\n{}", lines.join("\n"));
         clear();
