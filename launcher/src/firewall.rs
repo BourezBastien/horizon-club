@@ -240,7 +240,7 @@ mod windows {
     /// whoever is at the keyboard to confirm (an administrator's yes, a student's administrator's
     /// password), and this waits meanwhile. The code the program ended with; when it could not
     /// start, Windows' reason.
-    fn elevated(program: &Path, arguments: &str) -> Result<i32, u32> {
+    pub(super) fn elevated(program: &Path, arguments: &str) -> Result<i32, u32> {
         use std::os::windows::ffi::OsStrExt;
         use windows_sys::Win32::Foundation::{CloseHandle, GetLastError};
         use windows_sys::Win32::System::Com::{
@@ -461,5 +461,25 @@ mod tests {
         assert!(reach(), "still stopped by:\n{}", rules_of());
         clear();
         let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// For real too, on the same machine: a program is run once with the administrator's rights
+    /// and what it ended with comes back (a machine that asks nobody, as a runner's), and one
+    /// that is nowhere is not run.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "asks for the administrator's rights: for a machine that is thrown away after"]
+    fn a_program_is_run_once_with_the_administrator_s_rights_and_what_it_ended_with_comes_back() {
+        let windows = std::env::var_os("SystemRoot")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+        assert_eq!(
+            super::windows::elevated(&windows.join("System32").join("whoami.exe"), "/groups"),
+            Ok(0)
+        );
+        assert_eq!(
+            super::windows::elevated(&windows.join("nowhere.exe"), ""),
+            Err(2)
+        );
     }
 }

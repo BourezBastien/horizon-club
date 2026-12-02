@@ -71,13 +71,14 @@ jobs:
           # Only to hand the programs over to the computer that tries them.
           retention-days: 3
       - name: The firewall, for real
-        # The rules are read as a machine's firewall keeps them, and the program that sets a PC
-        # up takes away a rule that stops the club's program (launcher/src/firewall.rs): this
-        # machine has the administrator's rights, and is thrown away after. The program is built
-        # without a window to talk in, so that what goes wrong is said in the log.
+        # The rules are read as a machine's firewall keeps them, the program that sets a PC up
+        # takes away a rule that stops the club's program, and a program is run once with the
+        # administrator's rights (launcher/src/firewall.rs): this machine has them and asks
+        # nobody, and is thrown away after. The program is built without a window to talk in, so
+        # that what goes wrong is said in the log.
         run: |
           (cd launcher/bootstrap && cargo build --locked)
-          HORIZON_FIREWALL_SETUP="$PWD/launcher/bootstrap/target/debug/HorizonClub.exe" cargo test --manifest-path launcher/Cargo.toml --lib a_server_windows_was_told -- --ignored --nocapture
+          HORIZON_FIREWALL_SETUP="$PWD/launcher/bootstrap/target/debug/HorizonClub.exe" cargo test --manifest-path launcher/Cargo.toml --lib -- --ignored --nocapture firewall::tests
       - name: The engine's tests of the game's data file
         # The file every start reads first (crates/horizon-core), and the resource layer that
         # lists and stamps from it (crates/horizon-assets): their tests, without building
