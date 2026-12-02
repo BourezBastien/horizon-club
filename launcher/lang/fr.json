@@ -521,5 +521,12 @@
   "This is not a backup's name.": "Ce n'est pas un nom de sauvegarde.",
   "Updating the list…": "Mise à jour de la liste…",
   "Restore": "Restaurer",
-  "Delete it": "Oui, supprimer"
+  "Delete it": "Oui, supprimer",
+  "Windows' firewall keeps the other students out of the servers this PC hosts. Whoever can open it is asked to.": "Le pare-feu de Windows empêche les autres élèves d'entrer dans les serveurs hébergés par ce poste. Windows demande à quelqu'un qui peut l'ouvrir de le faire.",
+  "The firewall now lets the other students in.": "Le pare-feu laisse maintenant entrer les autres élèves.",
+  "The firewall still keeps them out: the other students cannot join the servers this PC hosts until an administrator says yes. The question comes back each time a server starts.": "Le pare-feu les empêche toujours d'entrer : les autres élèves ne peuvent pas rejoindre les serveurs hébergés par ce poste tant qu'un administrateur ne dit pas oui. La question revient à chaque démarrage d'un serveur.",
+  "The firewall of this PC could not be read ({error}): nothing can say whether the other students can enter its servers.": "Le pare-feu de ce poste n'a pas pu être lu ({error}) : rien ne peut dire si les autres élèves peuvent entrer dans ses serveurs.",
+  "The request was refused or got no answer.": "La demande a été refusée ou est restée sans réponse.",
+  "The request could not be made ({error}).": "La demande n'a pas pu être faite ({error}).",
+  "The program that sets a PC up came before this launcher: open HorizonClubSetup.exe once more in the club's folder.": "Le programme qui règle un poste est plus ancien que ce launcher : ouvrez encore une fois HorizonClubSetup.exe dans le dossier du club."
 }

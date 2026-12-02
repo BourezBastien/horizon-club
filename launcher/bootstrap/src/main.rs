@@ -9,8 +9,10 @@
 //! address: the folder is its own.
 //!
 //! Once per PC, it sets the PC up for the club ([`set_up`]): the firewall lets in the servers
-//! students host, and the program is put on the desktop every account of the PC sees. That
-//! takes an administrator, so an administrator's session is asked, and a student's never.
+//! students host and stops no program of the club's, and the program is put on the desktop every
+//! account of the PC sees. That takes an administrator, so an administrator's session is asked,
+//! and a student's never. A student's launcher asks again, with this program, at each start of
+//! a server until the others can enter (`launcher/src/firewall.rs`).
 //!
 //! It gives the launcher no arguments: it only goes to the launcher's folder and starts the
 //! launcher by its name. The launcher finds the club's folder from its own place.
@@ -18,6 +20,12 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+
+/// The firewall's rules as Windows keeps them, with the words the launcher says to [`set_up`]:
+/// the launcher's own file, which knows what it asks for. More than this program reads of a rule.
+#[allow(dead_code)]
+#[path = "../../src/firewall_rules.rs"]
+mod rules;
 
 /// The launcher's executable inside `app\<version>`.
 const LAUNCHER: &str = "HorizonClubLauncher.exe";
@@ -28,20 +36,23 @@ const CLUB_FILE: &str = "club.toml";
 /// The product's folder in the user's local data: the logs.
 const DATA: &str = "HorizonClub";
 /// Where a PC's set-up is noted, in the folder every account of the PC shares, and what it says
-/// once it is ([`machine::note`]).
+/// once it is ([`machine::note`]). A PC set up before the rules stopped blocking the club's
+/// programs holds another sentence there, and is asked again.
 const NOTE_FILE: &str = "pc-setup.txt";
 const NOTE: &str =
-    "The firewall lets the hosted servers in on every network; the program is on the desktop of \
-     every account.\n";
-/// This program's only argument: it sets the PC up ([`set_up`]) and stops there. An
-/// administrator's confirmation starts it ([`machine::as_administrator`]).
-const SET_UP: &str = "--set-up-pc";
+    "The firewall lets the hosted servers in on every network and stops no program of the \
+     club's; the program is on the desktop of every account.\n";
 
 /// The hosted servers' ports, as `club.toml`'s `[hosting]` has them by default, and the port of
 /// the LAN discovery.
 const FIRST_PORT: u16 = 25565;
 const LAST_PORT: u16 = 25575;
 const DISCOVERY_PORT: u16 = 4445;
+/// The club's builds, and the two programs of a build that listen for the servers students
+/// host: the supervisor and the engine it starts ([`stopping`]).
+const BUILDS: &str = "core";
+const SERVER: &str = "horizon-server.exe";
+const CLIENT: &str = "horizon-client.exe";
 
 /// The start of [`ADDRESS`] in this program's file, by which the installer finds it.
 const MARK: [u8; 16] = *b"HorizonClub:root";
@@ -70,8 +81,14 @@ fn main() {
         Err(e) => fail(&data_dir(), &say(Message::Exe, &[&e.to_string()])),
     };
     let mut arguments = std::env::args_os().skip(1);
-    if arguments.next().is_some_and(|argument| argument == SET_UP) && arguments.next().is_none() {
-        std::process::exit(set_up(&exe));
+    // This program's one argument ([`rules::SET_UP`]), which stops here: it sets the PC up.
+    // An administrator's confirmation starts it ([`machine::as_administrator`]), or a server
+    // about to start, with what it lacks ([`Asked`]).
+    if arguments
+        .next()
+        .is_some_and(|argument| argument == rules::SET_UP)
+    {
+        std::process::exit(set_up(&exe, &asked(arguments)));
     }
     let (root, elsewhere) = root_of(&exe);
     // `HORIZON_BOOTSTRAP_WHERE`: says which folder it would start the launcher from (the address
@@ -82,7 +99,8 @@ fn main() {
         return;
     }
     // `HORIZON_BOOTSTRAP_PC`: says whether this PC would be asked to be set up, and why, and
-    // starts nothing. `HORIZON_BOOTSTRAP_NO_PC_SETUP`: never asks. Both for a try of a club.
+    // starts nothing. `HORIZON_BOOTSTRAP_NO_PC_SETUP`: never asks, here nor in the launcher
+    // this starts. Both for a try of a club.
     if std::env::var_os("HORIZON_BOOTSTRAP_PC").is_some_and(|set| !set.is_empty()) {
         println!("{}", pc_report(&exe, &root));
         return;
@@ -264,20 +282,65 @@ fn yes_no(yes: bool) -> &'static str {
     }
 }
 
+/// What comes after [`rules::SET_UP`], when it is the launcher that asks ([`asked`]).
+#[derive(Default)]
+struct Asked {
+    /// The programs Windows was told to stop reaching: the rules of the firewall that block
+    /// them are taken away first.
+    programs: Vec<PathBuf>,
+    /// The hosted servers' ports, as the club's file gives them where the launcher is: the
+    /// administrator's rights may not reach the club's folder.
+    ports: Option<(u16, u16)>,
+}
+
+/// [`Asked`] as the launcher writes it after [`rules::SET_UP`]: [`rules::UNBLOCK`] and a
+/// program, as many times; [`rules::PORTS`] and the servers' ports. A word without its value
+/// names nothing.
+fn asked(rest: impl Iterator<Item = std::ffi::OsString>) -> Asked {
+    let mut asked = Asked::default();
+    let mut rest = rest;
+    while let Some(argument) = rest.next() {
+        if argument == rules::UNBLOCK {
+            asked.programs.extend(rest.next().map(PathBuf::from));
+        } else if argument == rules::PORTS {
+            asked.ports = rest.next().and_then(|ports| ports.to_str().and_then(range));
+        }
+    }
+    asked
+}
+
+/// Two ports as one word, `25565-25575`.
+fn range(text: &str) -> Option<(u16, u16)> {
+    let (first, last) = text.split_once('-')?;
+    Some((first.parse().ok()?, last.parse().ok()?))
+}
+
 /// Sets this PC up for the club this program opens, as tools/school/setup-pc.ps1 does by hand:
 /// the firewall lets in the servers students host and the LAN discovery, from the local network
-/// only, and this program is put on the desktop every account of the PC sees. The PC's set-up
-/// is then noted ([`machine::done`]). What went wrong is shown, and is the exit code's 1.
-/// `HORIZON_BOOTSTRAP_DRY_RUN`: says what it would do, and does nothing: for a try, since
-/// none of it can be done without the administrator's rights.
-fn set_up(exe: &Path) -> i32 {
+/// only, and this program is put on the desktop every account of the PC sees. First go the
+/// rules that stop the club's programs ([`stopping`]): Windows wrote them when somebody
+/// cancelled its own question, they win over every rule that lets in, and it never asks again.
+/// The PC's set-up is then noted ([`machine::done`]). What went wrong is shown, and is the
+/// exit code's 1. `HORIZON_BOOTSTRAP_DRY_RUN`: says what it would do, and does nothing: for a
+/// try, since none of it can be done without the administrator's rights.
+fn set_up(exe: &Path, asked: &Asked) -> i32 {
     let dry = std::env::var_os("HORIZON_BOOTSTRAP_DRY_RUN").is_some_and(|set| !set.is_empty());
     if !dry && !machine::elevated() {
         return give_up(Message::NotAdministrator, &[]);
     }
     let (root, _) = root_of(exe);
     let club = std::fs::read_to_string(root.join(CLUB_FILE)).unwrap_or_default();
-    let (first, last) = ports(&club);
+    let (first, last) = asked.ports.unwrap_or_else(|| ports(&club));
+    for (name, program) in stopping(&asked.programs, &root) {
+        let command = taken(&name, &program);
+        if dry {
+            println!("netsh {}", command.join(" "));
+            continue;
+        }
+        // Nothing may be left to take away. The launcher reads the rules again after this
+        // program, and says what is still missing.
+        let _ = netsh(&command);
+    }
     for command in firewall_rules(first, last, DISCOVERY_PORT) {
         if dry {
             println!("netsh {}", deleted(&command[4]).join(" "));
@@ -371,6 +434,48 @@ fn deleted(name: &str) -> Vec<String> {
         "rule".to_owned(),
         name.to_owned(),
     ]
+}
+
+/// The command that takes away one rule that stops a program: by the name and the program
+/// `netsh` knows it by, so that no other rule of the same name goes.
+fn taken(name: &str, program: &str) -> Vec<String> {
+    vec![
+        "advfirewall".to_owned(),
+        "firewall".to_owned(),
+        "delete".to_owned(),
+        "rule".to_owned(),
+        format!("name={name}"),
+        "dir=in".to_owned(),
+        format!("program={program}"),
+    ]
+}
+
+/// The rules of the firewall that stop the club's programs, to take away first: those of the
+/// programs the launcher names, and those of every build in the club's folder it can read, each
+/// as the share spells it and as a mapped drive does. The name and the program `netsh` finds a
+/// rule by.
+fn stopping(named: &[PathBuf], root: &Path) -> Vec<(String, String)> {
+    let mut programs: Vec<PathBuf> = named.to_vec();
+    if let Ok(builds) = std::fs::read_dir(root.join(BUILDS)) {
+        for build in builds.flatten() {
+            for program in [SERVER, CLIENT] {
+                programs.push(build.path().join(program));
+            }
+        }
+    }
+    // Windows writes a path in small letters.
+    let names: Vec<String> = programs
+        .iter()
+        .flat_map(|program| [machine::unmapped(program), program.clone()])
+        .map(|program| program.to_string_lossy().to_lowercase())
+        .collect();
+    let known = |program: &str| names.iter().any(|name| *name == program.to_lowercase());
+    rules::stopping(
+        machine::rules()
+            .iter()
+            .filter_map(|text| rules::Rule::parse(text)),
+        &known,
+    )
 }
 
 /// Runs one command of `netsh`, Windows' own tool for its firewall. What it says when it fails.
@@ -785,6 +890,58 @@ mod tests {
             .map(String::from)
             .to_vec()
         );
+        // A rule that stops a program goes by its program too: another of the same name stays.
+        assert_eq!(
+            taken(
+                "horizon-server.exe",
+                r"\\serveur\core\club-13-1472d80\horizon-server.exe"
+            ),
+            [
+                "advfirewall",
+                "firewall",
+                "delete",
+                "rule",
+                "name=horizon-server.exe",
+                "dir=in",
+                r"program=\\serveur\core\club-13-1472d80\horizon-server.exe"
+            ]
+            .map(String::from)
+            .to_vec()
+        );
+    }
+
+    /// What the launcher asks for is read from the command line as it wrote it. A word without
+    /// its value names nothing.
+    #[test]
+    fn what_the_launcher_asks_for_is_read_from_the_command_line() {
+        use std::ffi::OsString;
+        let words = |words: &[&str]| {
+            words
+                .iter()
+                .map(OsString::from)
+                .collect::<Vec<OsString>>()
+                .into_iter()
+        };
+        let read = asked(words(&[
+            "--unblock",
+            r"\\serveur\core\club-13-1472d80\horizon-server.exe",
+            "--ports",
+            "30001-30005",
+            "--unblock",
+            r"C:\un dossier\horizon-client.exe",
+            "--unblock",
+        ]));
+        assert_eq!(
+            read.programs,
+            [
+                PathBuf::from(r"\\serveur\core\club-13-1472d80\horizon-server.exe"),
+                PathBuf::from(r"C:\un dossier\horizon-client.exe")
+            ]
+        );
+        assert_eq!(read.ports, Some((30001, 30005)));
+        assert_eq!(asked(words(&["--ports", "nope"])).ports, None);
+        assert_eq!(range("25565-25575"), Some((25565, 25575)));
+        assert_eq!(range("25565"), None);
     }
 }
 
@@ -877,8 +1034,9 @@ mod platform {
 
 use platform::french_ui;
 
-/// This PC: who opened the program, what every account of it sees, and starting a program with
-/// the administrator's rights. Windows' own interfaces, since this program stands alone.
+/// This PC: who opened the program, what every account of it sees, the rules of its firewall,
+/// and starting a program with the administrator's rights. Windows' own interfaces, since this
+/// program stands alone.
 #[cfg(windows)]
 mod machine {
     use super::*;
@@ -942,6 +1100,33 @@ mod machine {
         fn CoInitializeEx(reserved: *mut c_void, flags: u32) -> i32;
         fn CoUninitialize();
     }
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn RegOpenKeyExW(
+            key: Handle,
+            name: *const u16,
+            options: u32,
+            access: u32,
+            opened: *mut Handle,
+        ) -> i32;
+        fn RegEnumValueW(
+            key: Handle,
+            at: u32,
+            name: *mut u16,
+            name_len: *mut u32,
+            reserved: *mut u32,
+            kind: *mut u32,
+            data: *mut u16,
+            len: *mut u32,
+        ) -> i32;
+        fn RegCloseKey(key: Handle) -> i32;
+    }
+
+    /// `RegOpenKeyExW`'s key of the whole computer, the right to read a key, and what
+    /// `RegEnumValueW` says when no value is left.
+    const LOCAL_MACHINE: Handle = 0x8000_0002usize as Handle;
+    const KEY_READ: u32 = 0x0002_0019;
+    const NO_MORE_VALUES: i32 = 259;
 
     /// `CoInitializeEx`: one thread's apartment, without OLE's talks between windows.
     const APARTMENT_THREADED: u32 = 0x2;
@@ -1072,8 +1257,9 @@ mod machine {
         folder(COMMON_APPDATA).map(|data| data.join(DATA).join(NOTE_FILE))
     }
 
-    /// Notes that this PC was set up as it stands: a PC set up before the rules covered every
-    /// kind of network holds another sentence there, and is asked again.
+    /// Notes that this PC was set up as it stands: a PC set up before the rules let the servers
+    /// in on every network and stopped blocking the club's programs holds another sentence
+    /// there, and is asked again.
     pub fn note() -> std::io::Result<()> {
         let file = noted().ok_or_else(|| std::io::Error::other("no folder of every account"))?;
         if let Some(parent) = file.parent() {
@@ -1101,12 +1287,59 @@ mod machine {
         std::fs::read(program).ok()
     }
 
+    /// The rules of Windows' firewall as it keeps them ([`crate::rules::WHERE`]), one line each:
+    /// every account may read them. None when they cannot be.
+    pub fn rules() -> Vec<String> {
+        use std::os::windows::ffi::OsStrExt;
+        let path: Vec<u16> = std::ffi::OsStr::new(crate::rules::WHERE)
+            .encode_wide()
+            .chain(Some(0))
+            .collect();
+        let mut key: Handle = std::ptr::null_mut();
+        let mut rules = Vec::new();
+        // SAFETY: `path` ends with a null character, and `key` takes the handle `RegOpenKeyExW`
+        // gives, which is closed after.
+        unsafe {
+            if RegOpenKeyExW(LOCAL_MACHINE, path.as_ptr(), 0, KEY_READ, &mut key) != 0 {
+                return rules;
+            }
+            let mut data = [0u16; 2048];
+            let mut at = 0;
+            loop {
+                let mut bytes = std::mem::size_of_val(&data) as u32;
+                let found = RegEnumValueW(
+                    key,
+                    at,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    data.as_mut_ptr(),
+                    &mut bytes,
+                );
+                match found {
+                    0 => rules.push(
+                        String::from_utf16_lossy(&data[..bytes as usize / 2])
+                            .trim_end_matches('\0')
+                            .to_owned(),
+                    ),
+                    NO_MORE_VALUES => break,
+                    // A longer line: left out.
+                    _ => (),
+                }
+                at += 1;
+            }
+            RegCloseKey(key);
+        }
+        rules
+    }
+
     /// Starts this program again with the administrator's rights, which Windows asks whoever
     /// opened it to confirm, to set the PC up ([`super::set_up`]), and waits for it. The code it
     /// ended with; when it could not be started, Windows' reason (the confirmation was refused).
     pub fn as_administrator(exe: &Path) -> Result<i32, u32> {
         let file: Vec<u16> = exe.as_os_str().encode_wide().chain(Some(0)).collect();
-        let (verb, parameters) = (zeroed("runas"), zeroed(SET_UP));
+        let (verb, parameters) = (zeroed("runas"), zeroed(rules::SET_UP));
         let mut information = Execute {
             size: std::mem::size_of::<Execute>() as u32,
             mask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_NO_UI,
@@ -1197,5 +1430,9 @@ mod machine {
 
     pub fn as_administrator(_: &Path) -> Result<i32, u32> {
         Err(0)
+    }
+
+    pub fn rules() -> Vec<String> {
+        Vec::new()
     }
 }

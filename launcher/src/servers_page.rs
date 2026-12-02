@@ -510,6 +510,7 @@ impl Launcher {
             let args: Vec<&str> = args.iter().map(String::as_str).collect();
             let result = match args.first().copied() {
                 Some("start" | "restart") => {
+                    servers::let_in(&tag, log);
                     if args[0] == "start" {
                         log(tr("A new world takes a minute the first time").into());
                     }
@@ -1073,6 +1074,7 @@ impl Launcher {
         STARTED_HERE.lock().unwrap().push(dir.clone());
         self.servers.restart_needed.clear();
         self.server_job("Starting", move |log| {
+            servers::let_in(&tag, log);
             if let Some(api) = servers::Api::open(&dir) {
                 if let Ok(status) = api.call("GET", "/api/v1/status", None) {
                     if status["phase"] == "stopped"
@@ -1116,6 +1118,7 @@ impl Launcher {
             return;
         };
         self.server_job("Restarting", move |log| {
+            servers::let_in(&tag, log);
             // The running server's API first; when it can't be reached or refuses, the CLI,
             // whose error is the job's.
             let via_api = servers::Api::open(&dir)

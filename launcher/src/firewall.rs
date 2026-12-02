@@ -1,0 +1,465 @@
+//! Windows' firewall for a PC of the club that hosts a server. The servers students host are
+//! reached through the ports of the club's `[hosting]`, and Windows' firewall lets nobody in
+//! unless a rule says so: the program that sets a PC up makes the rules
+//! (`launcher/bootstrap/src/main.rs`), with an administrator.
+//!
+//! Windows asks its own question once per program, "Allow access" or "Cancel". A student who
+//! cancels it (for a standard account, Cancel is the only answer at hand) leaves a rule that
+//! *stops* the program: it wins over the club's rules, and Windows never asks again. So, before
+//! anything listens, at each start of a server, the rules are read
+//! ([`crate::firewall_rules`]: every account may read them), and when the others still cannot
+//! enter, whoever is at the keyboard is asked again, with the administrator's rights Windows
+//! asks them to confirm. The question comes back each time, until it is answered yes.
+
+#[cfg(any(windows, test))]
+use crate::firewall_rules::Rule;
+#[cfg(any(windows, test))]
+use std::path::{Path, PathBuf};
+
+/// Before a hosted server of the build `tag` runs ([`crate::servers::let_in`]): every kind of
+/// network lets the servers' ports in, and nothing stops the programs that listen. When not,
+/// whoever is at the keyboard is asked, and the rules are read again. Said in `line`, as the
+/// job's other words are, for a student to show an adult. Nothing is asked while the servers
+/// stay on this computer alone, as a try's do.
+pub fn let_servers_in(tag: &str, line: &dyn Fn(String)) {
+    #[cfg(windows)]
+    windows::ask(tag, line);
+    #[cfg(not(windows))]
+    let _ = (tag, line);
+}
+
+/// Whether the hosted servers can be reached by the rules as Windows wrote them
+/// ([`firewall_rules::open`]), for the programs that listen as Windows names them
+/// ([`spellings`]).
+#[cfg(any(windows, test))]
+fn judged(rules: &[String], programs: &[PathBuf], ports: (u16, u16)) -> bool {
+    let names: Vec<String> = programs.iter().flat_map(spellings).collect();
+    let known = |program: &str| names.iter().any(|name| name == program);
+    crate::firewall_rules::open(
+        rules.iter().filter_map(|text| Rule::parse(text)),
+        &known,
+        ports.0,
+        ports.1,
+    )
+}
+
+/// How Windows names a program in a rule: in small letters, and by the share a mapped drive
+/// stands for as well as by its letter.
+#[cfg(any(windows, test))]
+fn spellings(program: &Path) -> Vec<String> {
+    let mut names = vec![program.to_string_lossy().to_lowercase()];
+    names.extend(unmapped(program).map(|share| share.to_lowercase()));
+    names
+}
+
+/// The share the mapped drive at the start of `program` stands for, with the rest of the path
+/// under it; none for any other path, and for a letter mapped to no share.
+#[cfg(windows)]
+fn unmapped(program: &Path) -> Option<String> {
+    use windows_sys::Win32::NetworkManagement::WNet::WNetGetConnectionW;
+    let text = program.to_str()?;
+    if text.len() < 3 || !text.as_bytes()[0].is_ascii_alphabetic() || &text[1..3] != r":\" {
+        return None;
+    }
+    let drive: Vec<u16> = text[..2].encode_utf16().chain(Some(0)).collect();
+    let mut target = [0u16; 1024];
+    let mut length = target.len() as u32;
+    // SAFETY: `drive` ends with a null character, and `target` holds `length` units.
+    let found = unsafe { WNetGetConnectionW(drive.as_ptr(), target.as_mut_ptr(), &mut length) };
+    if found != 0 {
+        return None;
+    }
+    let end = target
+        .iter()
+        .position(|unit| *unit == 0)
+        .unwrap_or(target.len());
+    Some(String::from_utf16_lossy(&target[..end]) + &text[2..])
+}
+
+#[cfg(all(not(windows), test))]
+fn unmapped(_: &Path) -> Option<String> {
+    None
+}
+
+/// What asks, on Windows.
+#[cfg(windows)]
+mod windows {
+    use super::judged;
+    use crate::firewall_rules;
+    use crate::i18n::{tr, trf};
+    use std::path::{Path, PathBuf};
+
+    /// The folder of the launcher's data where the program that sets a PC up is taken before it
+    /// is run with the administrator's rights.
+    const TAKEN: &str = "pc-setup";
+
+    /// [`super::let_servers_in`].
+    pub(super) fn ask(tag: &str, line: &dyn Fn(String)) {
+        if trying() || !asking() {
+            return;
+        }
+        let Some((programs, ports)) = listeners(tag) else {
+            return;
+        };
+        match rules() {
+            Ok(rules) if judged(&rules, &programs, ports) => return,
+            Ok(_) => line(
+                tr(
+                    "Windows' firewall keeps the other students out of the servers this PC \
+                     hosts. Whoever can open it is asked to.",
+                )
+                .to_owned(),
+            ),
+            Err(why) => {
+                line(trf(
+                    "The firewall of this PC could not be read ({error}): nothing can say \
+                     whether the other students can enter its servers.",
+                    &[("error", &why)],
+                ));
+                return;
+            }
+        }
+        if let Err(why) = ask_administrator(&programs, ports) {
+            line(why);
+        }
+        let open = rules()
+            .ok()
+            .is_some_and(|rules| judged(&rules, &programs, ports));
+        if open {
+            line(tr("The firewall now lets the other students in.").to_owned());
+        } else {
+            line(
+                tr(
+                    "The firewall still keeps them out: the other students cannot join the \
+                     servers this PC hosts until an administrator says yes. The question comes \
+                     back each time a server starts.",
+                )
+                .to_owned(),
+            );
+        }
+    }
+
+    /// The programs that listen for a hosted server of the build `tag`: its supervisor and the
+    /// engine it starts, where the club keeps the build. And the ports the club gives its
+    /// servers. None without the club's file.
+    fn listeners(tag: &str) -> Option<(Vec<PathBuf>, (u16, u16))> {
+        let config = crate::config::Config::load().ok()?;
+        let build = crate::backend::version_dir(tag);
+        Some((
+            vec![
+                build.join(crate::servers::PROGRAM),
+                build.join(crate::backend::CLIENT),
+            ],
+            (config.hosting.first_port, config.hosting.last_port),
+        ))
+    }
+
+    /// The rules of Windows' firewall as it keeps them
+    /// ([`firewall_rules::WHERE`]); why, when they cannot be read.
+    pub(super) fn rules() -> Result<Vec<String>, String> {
+        let key = windows_registry::LOCAL_MACHINE
+            .open(firewall_rules::WHERE)
+            .map_err(|why| why.to_string())?;
+        let mut lines = Vec::new();
+        for (_, value) in key.values().map_err(|why| why.to_string())? {
+            if let Ok(line) = String::try_from(value) {
+                lines.push(line);
+            }
+        }
+        Ok(lines)
+    }
+
+    /// Asks for the firewall to be opened: the program that sets a PC up, at the club's root,
+    /// is taken onto this computer and run once with the administrator's rights
+    /// ([`elevated`]). Taken, because the administrator's rights may not reach the club's
+    /// share, where a student's account does. The programs the firewall was told to stop and
+    /// the servers' ports go along, in the program's own words
+    /// ([`firewall_rules::UNBLOCK`]). Said, when it could not be asked or was not answered
+    /// yes.
+    fn ask_administrator(programs: &[PathBuf], ports: (u16, u16)) -> Result<(), String> {
+        let why = |why: std::io::Error| {
+            trf(
+                "The request could not be made ({error}).",
+                &[("error", &why.to_string())],
+            )
+        };
+        let at_root = crate::club::root().join(crate::update::BOOTSTRAP);
+        let mine = std::fs::read(&at_root).map_err(why)?;
+        // A program from before this asking, given a word it does not know, would start the
+        // launcher again, this time with the administrator's rights.
+        if !mine
+            .windows(firewall_rules::UNBLOCK.len())
+            .any(|at| at == firewall_rules::UNBLOCK.as_bytes())
+        {
+            return Err(tr(
+                "The program that sets a PC up came before this launcher: open \
+                 HorizonClubSetup.exe once more in the club's folder.",
+            )
+            .to_owned());
+        }
+        let taken = crate::backend::data_dir()
+            .join(TAKEN)
+            .join(crate::update::BOOTSTRAP);
+        if let Some(folder) = taken.parent() {
+            std::fs::create_dir_all(folder).map_err(why)?;
+        }
+        std::fs::write(&taken, mine).map_err(why)?;
+        let unblocking: String = programs
+            .iter()
+            .map(|program| format!(" {} \"{program}\"", firewall_rules::UNBLOCK))
+            .collect();
+        let arguments = format!(
+            "{}{unblocking} {} {}-{}",
+            firewall_rules::SET_UP,
+            firewall_rules::PORTS,
+            ports.0,
+            ports.1
+        );
+        let ended = elevated(&taken, &arguments);
+        let _ = std::fs::remove_file(&taken);
+        ended.map(|_| ()).map_err(refused)
+    }
+
+    /// What is said when the administrator's rights were not got: Windows' reason, in its own
+    /// words for all but a confirmation that was not a yes.
+    fn refused(reason: u32) -> String {
+        if reason == windows_sys::Win32::Foundation::ERROR_CANCELLED {
+            tr("The request was refused or got no answer.").to_owned()
+        } else {
+            trf(
+                "The request could not be made ({error}).",
+                &[(
+                    "error",
+                    &std::io::Error::from_raw_os_error(reason as i32).to_string(),
+                )],
+            )
+        }
+    }
+
+    /// Runs `program` with `arguments`, once, with the administrator's rights: Windows asks
+    /// whoever is at the keyboard to confirm (an administrator's yes, a student's administrator's
+    /// password), and this waits meanwhile. The code the program ended with; when it could not
+    /// start, Windows' reason.
+    fn elevated(program: &Path, arguments: &str) -> Result<i32, u32> {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Foundation::{CloseHandle, GetLastError};
+        use windows_sys::Win32::System::Com::{
+            CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
+        };
+        use windows_sys::Win32::System::Threading::{
+            GetExitCodeProcess, WaitForSingleObject, INFINITE,
+        };
+        use windows_sys::Win32::UI::Shell::{
+            ShellExecuteExW, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS,
+            SHELLEXECUTEINFOW,
+        };
+
+        let wide = |text: &str| text.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+        let (verb, parameters) = (wide("runas"), wide(arguments));
+        let file: Vec<u16> = program.as_os_str().encode_wide().chain(Some(0)).collect();
+        // SAFETY: a table of pointers and handles, none of which is read before it is set.
+        let mut information: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
+        information.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
+        information.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
+        information.lpVerb = verb.as_ptr();
+        information.lpFile = file.as_ptr();
+        information.lpParameters = parameters.as_ptr();
+        information.nShow = 1;
+        // SAFETY: `information` is as long as it says, its strings end with a null character and
+        // outlive the calls, and the handle `ShellExecuteExW` gives is closed after the wait.
+        unsafe {
+            // The shell's parts the call may rely on are set up on this thread first.
+            let set_up = CoInitializeEx(
+                std::ptr::null(),
+                (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32,
+            ) >= 0;
+            if ShellExecuteExW(&mut information) == 0 {
+                let reason = GetLastError();
+                if set_up {
+                    CoUninitialize();
+                }
+                return Err(reason);
+            }
+            WaitForSingleObject(information.hProcess, INFINITE);
+            let mut code = 0u32;
+            GetExitCodeProcess(information.hProcess, &mut code);
+            CloseHandle(information.hProcess);
+            if set_up {
+                CoUninitialize();
+            }
+            Ok(code as i32)
+        }
+    }
+
+    /// Whether this launcher keeps its hosted servers on this computer alone, as a try does
+    /// (`HORIZON_TEST_LOOPBACK`): the firewall is then in nobody's way.
+    fn trying() -> bool {
+        std::env::var_os("HORIZON_TEST_LOOPBACK").is_some_and(|set| set == "1")
+    }
+
+    /// Whether this launcher may ask for a PC to be set up: never while a club is tried with
+    /// `HORIZON_BOOTSTRAP_NO_PC_SETUP`, the word its root program is given too.
+    fn asking() -> bool {
+        std::env::var_os("HORIZON_BOOTSTRAP_NO_PC_SETUP").is_none_or(|set| set.is_empty())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The club's rule, as the program that sets a PC up makes it.
+    const CLUB: &str = "v2.33|Action=Allow|Active=TRUE|Dir=In|Protocol=6|Profile=Domain|\
+        Profile=Private|Profile=Public|LPort=25565-25575|RA4=LocalSubnet|RA6=LocalSubnet|\
+        Name=Horizon Club - hosted servers|";
+    /// What Windows wrote when a student cancelled its question for the supervisor of a build,
+    /// in small letters as Windows writes a path.
+    const CANCELLED: &str = "v2.33|Action=Block|Active=TRUE|Dir=In|Protocol=6|Profile=Private|\
+        Profile=Public|App=\\\\serveur\\tice\\minecraft\\core\\club-13-1472d80\\horizon-server.exe|\
+        Name=horizon-server.exe|Desc=horizon-server.exe|Defer=User|";
+
+    /// A server is shut while a rule stops one of its programs, however Windows spelled its
+    /// path; the build's other programs are the club's too, and another build's are not.
+    #[test]
+    fn a_rule_that_stops_a_server_s_program_shuts_it_however_windows_spelled_its_path() {
+        let build = PathBuf::from(r"\\Serveur\Tice\Minecraft\core\club-13-1472d80");
+        let programs = [
+            build.join("horizon-server.exe"),
+            build.join("horizon-client.exe"),
+        ];
+        let ports = (25565, 25575);
+        let allowed = CANCELLED
+            .replace("Action=Block", "Action=Allow")
+            .replace("horizon-server.exe", "horizon-client.exe");
+        let other_build = CANCELLED.replace("club-13-1472d80", "club-12-f11946d");
+        assert!(judged(&[CLUB.to_owned()], &programs, ports));
+        assert!(
+            judged(&[allowed], &programs, ports),
+            "the engine was allowed access"
+        );
+        assert!(!judged(
+            &[CLUB.to_owned(), CANCELLED.to_owned()],
+            &programs,
+            ports
+        ));
+        assert!(judged(&[CLUB.to_owned(), other_build], &programs, ports));
+        // The club's other ports are not these.
+        assert!(!judged(&[CLUB.to_owned()], &programs, (30001, 30005)));
+    }
+
+    /// Windows writes a path in small letters: both sides are read alike, accents included.
+    #[test]
+    fn a_program_is_known_to_a_rule_whatever_the_case_of_its_path() {
+        let names = spellings(Path::new(r"C:\Users\Élève\Horizon\HorizonClub.exe"));
+        assert_eq!(names, ["c:\\users\\élève\\horizon\\horizonclub.exe"]);
+    }
+
+    /// For real, on a machine whose tests run with the administrator's rights (a runner's: the
+    /// try's workflow names, in `HORIZON_FIREWALL_SETUP`, the program that sets a PC up, built
+    /// without a window to talk in): the rules as they stand say whether a server is reachable,
+    /// and that program makes one Windows was told to stop reachable again. It changes that
+    /// machine's firewall.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "changes this machine's firewall: for one that is thrown away after"]
+    fn a_server_windows_was_told_to_stop_is_let_in_again_by_the_program_that_sets_a_pc_up() {
+        use crate::firewall_rules;
+        let setter = std::env::var_os("HORIZON_FIREWALL_SETUP").unwrap_or_default();
+        assert!(
+            !setter.is_empty(),
+            "HORIZON_FIREWALL_SETUP names no program"
+        );
+        let folder = std::env::temp_dir().join("horizon-club-firewall");
+        std::fs::create_dir_all(&folder).unwrap();
+        let program = folder.join("horizon-server.exe");
+        std::fs::write(&program, []).unwrap();
+        let program = program.to_str().unwrap();
+        let ports = (25565, 25575);
+        let netsh = |words: &[&str]| {
+            let said = std::process::Command::new("netsh")
+                .args(words)
+                .output()
+                .unwrap();
+            (
+                said.status.success(),
+                String::from_utf8_lossy(&said.stdout).trim().to_owned(),
+            )
+        };
+        // Everything this try may have left on the machine.
+        let club_rules = [
+            "Horizon Club - hosted servers",
+            "Horizon Club - LAN discovery",
+            "horizon-server.exe",
+        ];
+        let clear = || {
+            for name in club_rules {
+                let rule = format!("name={name}");
+                let _ = netsh(&["advfirewall", "firewall", "delete", "rule", &rule]);
+            }
+        };
+        let rules_of = || {
+            let rules: Vec<String> = super::windows::rules()
+                .unwrap()
+                .into_iter()
+                .filter(|line| line.to_lowercase().contains(program))
+                .collect();
+            rules.join("\n")
+        };
+        let reach = || {
+            let rules = super::windows::rules().unwrap();
+            judged(&rules, &[PathBuf::from(program)], ports)
+        };
+        let set_up = || {
+            let ports = format!("{}-{}", ports.0, ports.1);
+            let said = crate::process::command(&setter)
+                .args([
+                    firewall_rules::SET_UP,
+                    firewall_rules::UNBLOCK,
+                    program,
+                    firewall_rules::PORTS,
+                    &ports,
+                ])
+                .output()
+                .unwrap();
+            assert!(
+                said.status.success(),
+                "the program said: {}{}",
+                String::from_utf8_lossy(&said.stdout),
+                String::from_utf8_lossy(&said.stderr)
+            );
+        };
+
+        clear();
+        // Nothing of the club's: the ports are shut.
+        assert!(!reach(), "let in by:\n{}", rules_of());
+        // The program sets the machine up: they are let in.
+        set_up();
+        assert!(
+            reach(),
+            "still shut, the rules about the program:\n{}",
+            rules_of()
+        );
+        // Windows is told to stop the program, as a student's Cancel tells it.
+        let (done, said) = netsh(&[
+            "advfirewall",
+            "firewall",
+            "add",
+            "rule",
+            "name=horizon-server.exe",
+            "dir=in",
+            "action=block",
+            "profile=private,public",
+            &format!("program={program}"),
+        ]);
+        assert!(done, "netsh said: {said}");
+        assert!(
+            !reach(),
+            "a rule that stops wins over the rules that let in"
+        );
+        // Asked again: the rule is gone, and the ports are let in still.
+        set_up();
+        assert!(reach(), "still stopped by:\n{}", rules_of());
+        clear();
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+}

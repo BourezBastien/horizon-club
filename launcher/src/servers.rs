@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-const PROGRAM: &str = if cfg!(windows) {
+pub(crate) const PROGRAM: &str = if cfg!(windows) {
     "horizon-server.exe"
 } else {
     "horizon-server"
@@ -248,6 +248,12 @@ pub fn log_tail(dir: &Path, lines: usize) -> Vec<String> {
 
 fn log_length(dir: &Path) -> u64 {
     fs::metadata(supervisor_log(dir)).map_or(0, |m| m.len())
+}
+
+/// Before a hosted server runs: the firewall of this PC lets the other students in, or whoever
+/// may open it is asked, again at each start until it is ([`crate::firewall`]). Said in `line`.
+pub fn let_in(tag: &str, line: &dyn Fn(String)) {
+    crate::firewall::let_servers_in(tag, line);
 }
 
 /// Runs one `horizon-server` command to its end: what it printed, or the problem in plain words.

@@ -2985,7 +2985,7 @@ version = "0.1.0"
 
 [[package]]
 name = "horizon-launcher"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -3022,6 +3022,7 @@ dependencies = [
  "trash",
  "ureq",
  "wgpu",
+ "windows-registry",
  "windows-sys 0.61.2",
  "winresource",
  "zip",

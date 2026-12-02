@@ -6,6 +6,8 @@ pub mod config;
 pub mod desktop_seams;
 pub mod downloads;
 pub mod effects;
+pub mod firewall;
+pub mod firewall_rules;
 pub mod first_play;
 pub mod friends;
 /// The game's app bundle on macOS: the game shows in the Dock under its own name and icon.
