@@ -39,9 +39,11 @@ Pour un essai, n'importe quel dossier de l'ordinateur convient : une ligne jaune
 
 Il est à la racine du dossier du club, et il porte en lui l'adresse de ce dossier : copié sur un poste, il trouve le club tout seul.
 
-Sur chaque poste, l'ouvrir une fois avec un compte administrateur. Il demande s'il doit régler le poste, puis Windows demande une confirmation ; il règle alors le pare-feu pour les serveurs hébergés depuis la page Serveurs, et se pose sur le bureau de tous les comptes du poste. Une seule fois par poste. Avec un compte élève, rien n'est demandé.
+Sur chaque poste, l'ouvrir une fois avec un compte administrateur. Il demande s'il doit régler le poste, puis Windows demande une confirmation ; il règle alors le pare-feu pour les serveurs hébergés depuis la page Serveurs, et se pose sur le bureau de tous les comptes du poste. Une seule fois par poste ; avec la 0.6.2, une fois de plus sur les postes réglés avant, pour retirer ce qui bloque le jeu. Avec un compte élève, rien n'est demandé.
 
-Un élève l'ouvre : son nom vient de sa session Windows, il n'a aucun compte à créer, et il joue. Tant que personne n'a ouvert le programme avec un compte administrateur sur un poste, le jeu y marche, mais les serveurs hébergés depuis ce poste sont « Hors ligne » pour tous les autres : le pare-feu de Windows les bloque.
+Le launcher fait sa part depuis la 0.6.2 : à chaque démarrage d'un serveur, il lit le pare-feu de Windows et, si les autres élèves ne peuvent pas entrer, la demande revient (Windows demande à un administrateur, depuis la session de l'élève). Elle revient à chaque fois, jusqu'à ce qu'un administrateur dise oui. Un élève qui a répondu « Annuler » à la fenêtre de Windows n'y peut rien : Windows garde alors une règle qui bloque le jeu, et c'est le oui d'un administrateur qui l'enlève.
+
+Un élève l'ouvre : son nom vient de sa session Windows, il n'a aucun compte à créer, et il joue. Tant que personne n'a ouvert le programme avec un compte administrateur sur un poste, le jeu y marche, mais les serveurs hébergés depuis ce poste sont « Hors ligne » pour tous les autres : le pare-feu de Windows les bloque. Depuis la 0.6.2, démarrer un serveur sur ce poste fait revenir la demande : un administrateur présent dit oui, et le poste est réglé.
 
 ### Mettre à jour
 
@@ -56,7 +58,7 @@ Une seule fois, dans le dossier du club : télécharger le nouveau `HorizonClubS
 - Un `HorizonClub.exe` copié sur un poste ne trouve pas le club : `check` dit si celui de la racine porte l'adresse du dossier. Rouvrir l'installateur dans le dossier réécrit cette adresse, et il faut alors recopier le fichier.
 - L'installateur finit en jaune, « les fichiers du jeu n'ont pas pu être préparés » : rouvrir le programme reprend là où il s'est arrêté. La ligne rouge dit pourquoi. Un dossier ouvert par `\\localhost\…` ne peut pas être préparé (Java n'y lit pas les fichiers du jeu) : ouvrir le partage par son vrai nom, `\\serveur\Horizon`.
 - Le jeu ou un serveur met des minutes à démarrer (la page « Mojang Studios » reste longtemps) : le jeu n'arrive pas à lire son fichier unique, `horizon-data.bin`, et ouvre 22 000 fichiers sur le réseau à la place. `check` le dit. Rouvrir l'installateur dans le dossier du club, par le réseau, réécrit ce fichier.
-- Les serveurs des autres élèves sont « Hors ligne » et « Rejoindre » ne fait rien : c'est le pare-feu du poste qui les héberge. Y ouvrir `HorizonClub.exe` une fois avec un compte administrateur (geste 2). Le créateur d'un serveur entre toujours chez lui, même bloqué : son cas ne dit rien.
+- Les serveurs des autres élèves sont « Hors ligne » et « Rejoindre » ne fait rien : c'est le pare-feu du poste qui les héberge. Y ouvrir `HorizonClub.exe` une fois avec un compte administrateur (geste 2), ou, depuis la 0.6.2, y démarrer un serveur : Windows demande, et les règles que Windows a gardées après un « Annuler » sont retirées. Le créateur d'un serveur entre toujours chez lui, même bloqué : son cas ne dit rien.
 - Les serveurs créés avant la 0.6.0 n'acceptaient que leur créateur et ses amis, sans que personne l'ait choisi. Depuis cette version, chacun s'ouvre à tout le club la première fois que son créateur ouvre la page Serveurs (ou le démarre) ; rien à faire.
 - Un serveur hébergé n'apparaît pas chez les autres : il n'est annoncé que pendant qu'il tourne, et l'onglet Multijoueur se rafraîchit toutes les 5 secondes, à son ouverture aussi.
 - Un launcher qui plante laisse un rapport dans `%LOCALAPPDATA%\HorizonClub\launcher\crash-reports\`.
