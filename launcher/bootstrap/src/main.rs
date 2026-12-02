@@ -470,12 +470,15 @@ fn stopping(named: &[PathBuf], root: &Path) -> Vec<(String, String)> {
         .map(|program| program.to_string_lossy().to_lowercase())
         .collect();
     let known = |program: &str| names.iter().any(|name| *name == program.to_lowercase());
-    rules::stopping(
-        machine::rules()
-            .iter()
-            .filter_map(|text| rules::Rule::parse(text)),
-        &known,
-    )
+    let lines = machine::rules();
+    let parsed: Vec<rules::Rule> = lines
+        .iter()
+        .filter_map(|text| rules::Rule::parse(text))
+        .collect();
+    rules::stopping(&parsed, &known)
+        .into_iter()
+        .map(|(name, program)| (name.to_owned(), program.to_owned()))
+        .collect()
 }
 
 /// Runs one command of `netsh`, Windows' own tool for its firewall. What it says when it fails.

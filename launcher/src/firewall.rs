@@ -33,14 +33,13 @@ pub fn let_servers_in(tag: &str, line: &dyn Fn(String)) {
 /// ([`spellings`]).
 #[cfg(any(windows, test))]
 fn judged(rules: &[String], programs: &[PathBuf], ports: (u16, u16)) -> bool {
-    let names: Vec<String> = programs.iter().flat_map(spellings).collect();
+    let names: Vec<String> = programs
+        .iter()
+        .flat_map(|program| spellings(program.as_path()))
+        .collect();
     let known = |program: &str| names.iter().any(|name| name == program);
-    crate::firewall_rules::open(
-        rules.iter().filter_map(|text| Rule::parse(text)),
-        &known,
-        ports.0,
-        ports.1,
-    )
+    let parsed: Vec<Rule> = rules.iter().filter_map(|text| Rule::parse(text)).collect();
+    crate::firewall_rules::open(&parsed, &known, ports.0, ports.1)
 }
 
 /// How Windows names a program in a rule: in small letters, and by the share a mapped drive
@@ -206,7 +205,7 @@ mod windows {
         std::fs::write(&taken, mine).map_err(why)?;
         let unblocking: String = programs
             .iter()
-            .map(|program| format!(" {} \"{program}\"", firewall_rules::UNBLOCK))
+            .map(|program| format!(" {} \"{}\"", firewall_rules::UNBLOCK, program.display()))
             .collect();
         let arguments = format!(
             "{}{unblocking} {} {}-{}",
@@ -217,7 +216,7 @@ mod windows {
         );
         let ended = elevated(&taken, &arguments);
         let _ = std::fs::remove_file(&taken);
-        ended.map(|_| ()).map_err(refused)
+        ended.map(drop).map_err(refused)
     }
 
     /// What is said when the administrator's rights were not got: Windows' reason, in its own
