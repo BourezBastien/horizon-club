@@ -354,11 +354,12 @@ mod tests {
         assert_eq!(names, ["c:\\users\\élève\\horizon\\horizonclub.exe"]);
     }
 
-    /// For real, on a machine whose tests run with the administrator's rights (a runner's: the
-    /// try's workflow names, in `HORIZON_FIREWALL_SETUP`, the program that sets a PC up, built
-    /// without a window to talk in): by the rules that program makes, as Windows keeps them, a
-    /// server is reached; rules that stop it, as a student's Cancel makes Windows write them,
-    /// shut it; and asked again, the program takes them away. It changes that machine's firewall.
+    /// For real, on a machine that gives the administrator's rights without asking (a runner's:
+    /// the try's workflow names, in `HORIZON_FIREWALL_SETUP`, the program that sets a PC up, built
+    /// without a window to talk in). Run once with those rights, as the launcher runs it, that
+    /// program makes rules by which a server is reached, as Windows keeps them; rules that stop
+    /// it, as a student's Cancel makes Windows write them, shut it; and asked again, the program
+    /// takes them away. It changes that machine's firewall.
     #[cfg(windows)]
     #[test]
     #[ignore = "changes this machine's firewall: for one that is thrown away after"]
@@ -425,23 +426,21 @@ mod tests {
             println!("judged by:\n{}", ours.join("\n"));
             judged(&ours, &[PathBuf::from(program)], ports)
         };
+        // The program is run as the launcher runs it: once, with the administrator's rights.
         let set_up = || {
-            let ports = format!("{}-{}", ports.0, ports.1);
-            let said = crate::process::command(&setter)
-                .args([
-                    firewall_rules::SET_UP,
-                    firewall_rules::UNBLOCK,
-                    program,
-                    firewall_rules::PORTS,
-                    &ports,
-                ])
-                .output()
-                .unwrap();
-            assert!(
-                said.status.success(),
-                "the program said: {}{}",
-                String::from_utf8_lossy(&said.stdout),
-                String::from_utf8_lossy(&said.stderr)
+            let arguments = format!(
+                "{} {} \"{}\" {} {}-{}",
+                firewall_rules::SET_UP,
+                firewall_rules::UNBLOCK,
+                program,
+                firewall_rules::PORTS,
+                ports.0,
+                ports.1
+            );
+            assert_eq!(
+                super::windows::elevated(Path::new(&setter), &arguments),
+                Ok(0),
+                "the program that sets a PC up did not end well"
             );
         };
 

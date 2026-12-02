@@ -946,6 +946,29 @@ mod tests {
         assert_eq!(range("25565-25575"), Some((25565, 25575)));
         assert_eq!(range("25565"), None);
     }
+
+    /// For real, on this machine: the rules are read as Windows keeps them, and reading them
+    /// ends. Asked without a place for a rule's name, Windows answered that the call was wrong at
+    /// every rule, and nothing stopped the reading.
+    #[test]
+    #[cfg(windows)]
+    fn the_rules_are_read_as_windows_keeps_them_and_reading_them_ends() {
+        let (said, heard) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = said.send(crate::machine::rules());
+        });
+        let rules = heard
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .expect("the rules are still being read");
+        let other = rules
+            .iter()
+            .find(|line| !(line.starts_with("v2.") && line.contains("|Action=")));
+        assert!(
+            other.is_none(),
+            "a line that is no rule: {:?}",
+            other.map(String::as_str).unwrap_or("")
+        );
+    }
 }
 
 fn say(message: Message, args: &[&dyn std::fmt::Display]) -> String {
@@ -1126,10 +1149,10 @@ mod machine {
     }
 
     /// `RegOpenKeyExW`'s key of the whole computer, the right to read a key, and what
-    /// `RegEnumValueW` says when no value is left.
+    /// `RegEnumValueW` says when a line is longer than the place given it.
     const LOCAL_MACHINE: Handle = 0x8000_0002usize as Handle;
     const KEY_READ: u32 = 0x0002_0019;
-    const NO_MORE_VALUES: i32 = 259;
+    const MORE_DATA: i32 = 234;
 
     /// `CoInitializeEx`: one thread's apartment, without OLE's talks between windows.
     const APARTMENT_THREADED: u32 = 0x2;
@@ -1291,7 +1314,7 @@ mod machine {
     }
 
     /// The rules of Windows' firewall as it keeps them ([`crate::rules::WHERE`]), one line each:
-    /// every account may read them. None when they cannot be.
+    /// every account may read them. Nothing when they cannot be.
     pub fn rules() -> Vec<String> {
         use std::os::windows::ffi::OsStrExt;
         let path: Vec<u16> = std::ffi::OsStr::new(crate::rules::WHERE)
@@ -1306,15 +1329,19 @@ mod machine {
             if RegOpenKeyExW(LOCAL_MACHINE, path.as_ptr(), 0, KEY_READ, &mut key) != 0 {
                 return rules;
             }
-            let mut data = [0u16; 2048];
+            // A place for a value's name, as long as the registry lets one be: asked without it,
+            // Windows answers that the call is wrong at every rule (seen on Windows 11: 87).
+            let mut name = [0u16; 16384];
+            let mut data = [0u16; 8192];
             let mut at = 0;
             loop {
+                let mut name_length = name.len() as u32;
                 let mut bytes = std::mem::size_of_val(&data) as u32;
                 let found = RegEnumValueW(
                     key,
                     at,
-                    std::ptr::null_mut(),
-                    std::ptr::null_mut(),
+                    name.as_mut_ptr(),
+                    &mut name_length,
                     std::ptr::null_mut(),
                     std::ptr::null_mut(),
                     data.as_mut_ptr(),
@@ -1326,9 +1353,10 @@ mod machine {
                             .trim_end_matches('\0')
                             .to_owned(),
                     ),
-                    NO_MORE_VALUES => break,
                     // A longer line: left out.
-                    _ => (),
+                    MORE_DATA => (),
+                    // No value is left, or none more can be read: never asked forever.
+                    _ => break,
                 }
                 at += 1;
             }
