@@ -270,15 +270,16 @@ mod tests {
     /// and so does a port let in on one kind of network alone.
     #[test]
     fn the_servers_are_reachable_when_every_network_lets_them_in_and_nothing_stops_them() {
-        // The club's rule, as Windows spells it either way, and those of an Allow access.
+        // The club's rule, as Windows spells it either way.
         assert!(reachable(&[line(&club(
             "Profile=Domain|Profile=Private|Profile=Public|"
         ))]));
         assert!(reachable(&[line(&club(""))]));
-        assert!(reachable(&[
-            line(ALLOWED),
-            line(&ALLOWED.replace("Protocol=6", "Protocol=17")),
-        ]));
+        // An Allow access lets the private and the public networks in, and leaves the domain
+        // ones shut: a school's network is often one.
+        assert!(!reachable(&[line(ALLOWED)]));
+        let everywhere = ALLOWED.replace("|Profile=Public", "|Profile=Public|Profile=Domain");
+        assert!(reachable(&[line(&everywhere)]));
         // Nothing lets the port in.
         assert!(!reachable(&[]));
         // Cancelled: the rule that stops wins, on every network it is on.

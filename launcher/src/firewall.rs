@@ -332,10 +332,11 @@ mod tests {
             .replace("horizon-server.exe", "horizon-client.exe");
         let other_build = CANCELLED.replace("club-13-1472d80", "club-12-f11946d");
         assert!(judged(&[CLUB.to_owned()], &programs, ports));
-        assert!(
-            judged(&[allowed], &programs, ports),
-            "the engine was allowed access"
-        );
+        // The engine allowed access on the private and the public networks leaves the domain
+        // ones shut; on every kind of network, it lets the server in.
+        assert!(!judged(&[allowed.clone()], &programs, ports));
+        let everywhere = allowed.replace("|Defer=User|", "|Profile=Domain|Defer=User|");
+        assert!(judged(&[everywhere], &programs, ports));
         assert!(!judged(
             &[CLUB.to_owned(), CANCELLED.to_owned()],
             &programs,
