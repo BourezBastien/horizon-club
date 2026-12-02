@@ -396,8 +396,13 @@ mod tests {
         );
         let folder = std::env::temp_dir().join("horizon-club-firewall");
         std::fs::create_dir_all(&folder).unwrap();
+        // A real program's bytes: on a runner, netsh said of an empty file that « the
+        // application name could not be resolved ».
         let program = folder.join("horizon-server.exe");
-        std::fs::write(&program, []).unwrap();
+        let windows = Path::new(&std::env::var_os("SystemRoot").unwrap_or_default())
+            .join("System32")
+            .join("whoami.exe");
+        std::fs::copy(windows, &program).unwrap();
         let program = program.to_str().unwrap();
         let ports = (25565, 25575);
         let netsh = |words: &[&str]| {
@@ -442,17 +447,6 @@ mod tests {
             lines
                 .iter()
                 .any(|line| line.to_lowercase().contains(&sought))
-        };
-        // What netsh says of the club's rule, for a failure to show.
-        let shown = |name: &str| {
-            let (taken, said) = netsh(&[
-                "advfirewall",
-                "firewall",
-                "show",
-                "rule",
-                &format!("name={name}"),
-            ]);
-            format!("ok {taken}: {said}")
         };
         // Windows writes a rule into the registry a moment after it takes it: what is waited
         // for, never for long.
@@ -512,9 +506,8 @@ mod tests {
         );
         assert!(
             open(&lines),
-            "the club's rules let nobody in. Read:\n{}\nnetsh: {}\nrules read in all: {}",
+            "the club's rules let nobody in. Read:\n{}\nrules read in all: {}",
             lines.join("\n"),
-            shown("Horizon Club - hosted servers"),
             super::windows::rules()
                 .map(|rules| rules.len())
                 .unwrap_or(0)

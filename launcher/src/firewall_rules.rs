@@ -45,7 +45,7 @@ pub struct Rule {
     pub program: Option<String>,
     /// `Svc=`: a rule about one service is about none of the club's programs.
     pub service: bool,
-    /// `LPort=`: the local ports the rule is about; none when it is about every port.
+    /// The local ports the rule is about (`LPort=`, `LPort2_10=`); none when it is about every port.
     pub ports: Option<Vec<(u16, u16)>>,
     /// `Name=`, by which `netsh` finds a rule.
     pub name: String,
@@ -88,7 +88,11 @@ impl Rule {
                 "Protocol" => rule.protocol = value.parse().unwrap_or(0),
                 "App" => rule.program = (!value.is_empty()).then(|| value.to_owned()),
                 "Svc" => rule.service = value != "Any",
-                "LPort" => rule.ports = Some(ports(value)),
+                // Single ports and lists come under `LPort`, ranges under `LPort2_10`, as
+                // Windows 11 and Server write them (one rule can hold both), each as many times.
+                key if key == "LPort" || key.starts_with("LPort2_") => {
+                    rule.ports.get_or_insert_with(Vec::new).extend(ports(value))
+                }
                 "Name" => rule.name = value.to_owned(),
                 _ => (),
             }
@@ -263,6 +267,32 @@ mod tests {
         assert_eq!(line(EVERY_NETWORK).ports, Some(vec![(7680, 7680)]));
         let words = line("v2.33|Action=Allow|Active=TRUE|Dir=In|Protocol=6|LPort=RPC|Name=x|");
         assert_eq!(words.ports, Some(vec![]));
+    }
+
+    /// Windows 11 and Server 2025 keep a rule for a range of ports under another name,
+    /// `LPort2_10`: the club's own rule, as a server's Windows kept it once the program that sets
+    /// a PC up ran, was read as being about no port, so about every one. Lines as they were read.
+    #[test]
+    fn a_range_of_ports_is_read_under_both_of_its_names() {
+        let club = "v2.33|Action=Allow|Active=TRUE|Dir=In|Protocol=6|LPort2_10=25565-25575|\
+                    RA4=LocalSubnet|RA6=LocalSubnet|Name=Horizon Club - hosted servers|";
+        assert_eq!(line(club).ports, Some(vec![(25565, 25575)]));
+        // By the club's rule alone the servers are reached.
+        assert!(reachable(&[line(club)]));
+        // One rule can hold a single port and a range.
+        let both = "v2.33|Action=Allow|Active=TRUE|Dir=In|Protocol=6|LPort=554|\
+                    LPort2_10=8554-8558|RA4=LocalSubnet|RA6=LocalSubnet|\
+                    App=%SystemRoot%\\system32\\svchost.exe|Svc=FrameServer|Name=x|";
+        assert_eq!(line(both).ports, Some(vec![(554, 554), (8554, 8558)]));
+        // Another range, about every program, lets nothing of the servers' in.
+        let other = "v2.33|Action=Allow|Active=TRUE|Dir=In|Protocol=6|LPort2_10=5000-5020|Name=x|";
+        assert_eq!(line(other).ports, Some(vec![(5000, 5020)]));
+        assert!(!reachable(&[line(other)]));
+        // A word in the place of ports names none of ours.
+        assert_eq!(
+            line(&other.replace("5000-5020", "IPTLSIn")).ports,
+            Some(vec![])
+        );
     }
 
     /// A server is reachable when every kind of network lets each of its ports in and nothing
