@@ -394,15 +394,13 @@ mod tests {
             !setter.is_empty(),
             "HORIZON_FIREWALL_SETUP names no program"
         );
-        let folder = std::env::temp_dir().join("horizon-club-firewall");
-        std::fs::create_dir_all(&folder).unwrap();
-        // A real program's bytes: on a runner, netsh said of an empty file that « the
+        // A program that is on every machine, copied nowhere: on a runner, netsh, with the
+        // rights, said of a copy under its TEMP (empty, then with a program's bytes) that « the
         // application name could not be resolved ».
-        let program = folder.join("horizon-server.exe");
-        let windows = Path::new(&std::env::var_os("SystemRoot").unwrap_or_default())
+        let program = Path::new(&std::env::var_os("SystemRoot").unwrap_or_default())
             .join("System32")
             .join("whoami.exe");
-        std::fs::copy(windows, &program).unwrap();
+        assert!(program.is_file(), "{} is not there", program.display());
         let program = program.to_str().unwrap();
         let ports = (25565, 25575);
         let netsh = |words: &[&str]| {
@@ -514,11 +512,9 @@ mod tests {
         );
         // Windows is told to stop the program, as a student's Cancel tells it: under a plain
         // name, and under one with spaces in it, as the ones Windows writes have (Node.js' is
-        // "Node.js JavaScript Runtime").
-        for (name, networks) in [
-            ("horizon-server.exe", "private,public"),
-            ("Horizon Club try - stopped", "domain"),
-        ] {
+        // "Node.js JavaScript Runtime"). Where netsh refuses a program's name, the rule is made
+        // by PowerShell's own cmdlets: Windows keeps it the same way.
+        let stop = |name: &str, networks: &str| {
             let (done, said) = netsh(&[
                 "advfirewall",
                 "firewall",
@@ -530,7 +526,47 @@ mod tests {
                 &format!("profile={networks}"),
                 &format!("program={program}"),
             ]);
-            assert!(done, "netsh said: {said}");
+            if done {
+                return Ok(());
+            }
+            let profiles = networks
+                .split(',')
+                .map(|network| format!("{}{}", network[..1].to_ascii_uppercase(), &network[1..]))
+                .collect::<Vec<String>>()
+                .join(",");
+            let asked = std::process::Command::new("powershell")
+                .args([
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-Command",
+                    &format!(
+                        "$ErrorActionPreference = 'Stop'; try {{ \
+                         New-NetFirewallRule -Name '{name}' -DisplayName '{name}' \
+                         -Direction Inbound -Action Block -Profile {profiles} \
+                         -Program '{program}' | Out-Null }} \
+                         catch {{ $_.Exception.Message; exit 1 }}"
+                    ),
+                ])
+                .output()
+                .unwrap();
+            let else_said = [
+                String::from_utf8_lossy(&asked.stdout),
+                String::from_utf8_lossy(&asked.stderr),
+            ]
+            .map(|said| said.trim().to_owned())
+            .join(" ");
+            if asked.status.success() {
+                println!("netsh said: {said}\nthe rule was made by PowerShell's own cmdlets");
+                Ok(())
+            } else {
+                Err(format!("netsh said: {said}\nPowerShell said: {else_said}"))
+            }
+        };
+        for (name, networks) in [
+            ("horizon-server.exe", "private,public"),
+            ("Horizon Club try - stopped", "domain"),
+        ] {
+            stop(name, networks).unwrap();
             let lines = settle(&|lines| !open(lines));
             assert!(
                 !open(&lines),
