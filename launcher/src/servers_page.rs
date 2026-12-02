@@ -101,6 +101,9 @@ pub(super) enum Event {
     /// Each listed server's state, and how many backups its folder holds.
     Statuses(Vec<(PathBuf, Status, usize)>),
     Line(String),
+    /// Why the other students still cannot enter the servers this PC hosts, to keep showing
+    /// while the server runs; none once they can.
+    Firewall(Option<String>),
     Done(Result<String, Problem>),
     Created(Result<Entry, Problem>),
     Deleted {
@@ -287,6 +290,10 @@ pub(super) struct Servers {
     job_log: VecDeque<String>,
     problem: Option<Problem>,
     note: Option<String>,
+    /// Why the other students still cannot enter the servers this PC hosts ([`crate::firewall`]):
+    /// said once by the job that started the server, which passes with its progress bar, so it
+    /// stays here while the server runs, for a student to show an adult. None once they can.
+    firewall: Option<String>,
     pub(super) create: Option<Create>,
     creating: bool,
     config: Option<Value>,
@@ -360,6 +367,7 @@ impl Servers {
             job_log: VecDeque::new(),
             problem: None,
             note: None,
+            firewall: None,
             create: None,
             creating: false,
             config: None,
@@ -465,11 +473,15 @@ pub(super) fn stop_on_quit() {
 impl Launcher {
     // ----- Background work ------------------------------------------------------------------
 
-    /// Runs `job` on a thread with the page busy; its lines and result arrive as events.
+    /// Runs `job` on a thread with the page busy; its lines and result arrive as events. What it
+    /// says through its first argument passes under the progress bar, and what it hands its
+    /// second stays on the page after ([`Event::Firewall`]).
     fn server_job(
         &mut self,
         label: impl Into<String>,
-        job: impl FnOnce(&dyn Fn(String)) -> Result<String, Problem> + Send + 'static,
+        job: impl FnOnce(&dyn Fn(String), &dyn Fn(Option<String>)) -> Result<String, Problem>
+            + Send
+            + 'static,
     ) {
         if self.servers.busy.is_some() {
             return;
@@ -478,22 +490,28 @@ impl Launcher {
         self.servers.job_log.clear();
         self.servers.problem = None;
         self.servers.note = None;
+        self.servers.firewall = None;
         let tx = self.servers.tx.clone();
         std::thread::spawn(move || {
             let lines = tx.clone();
             let log = move |l: String| {
                 let _ = lines.send(Event::Line(l));
             };
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(&log)))
-                .unwrap_or_else(|panic| {
-                    let error = (panic.downcast_ref::<&str>().map(|s| s.to_string()))
-                        .or_else(|| panic.downcast_ref::<String>().cloned())
-                        .unwrap_or_default();
-                    Err(Problem::plain(trf(
-                        "Could not run {program}: {error}",
-                        &[("program", "horizon-server"), ("error", &error)],
-                    )))
-                });
+            let page = tx.clone();
+            let kept = move |why: Option<String>| {
+                let _ = page.send(Event::Firewall(why));
+            };
+            let result =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(&log, &kept)))
+                    .unwrap_or_else(|panic| {
+                        let error = (panic.downcast_ref::<&str>().map(|s| s.to_string()))
+                            .or_else(|| panic.downcast_ref::<String>().cloned())
+                            .unwrap_or_default();
+                        Err(Problem::plain(trf(
+                            "Could not run {program}: {error}",
+                            &[("program", "horizon-server"), ("error", &error)],
+                        )))
+                    });
             let _ = tx.send(Event::Done(result));
         });
     }
@@ -506,11 +524,11 @@ impl Launcher {
         let Some(tag) = self.selected().map(str::to_owned) else {
             return;
         };
-        self.server_job(label.to_string(), move |log| {
+        self.server_job(label.to_string(), move |log, kept| {
             let args: Vec<&str> = args.iter().map(String::as_str).collect();
             let result = match args.first().copied() {
                 Some("start" | "restart") => {
-                    servers::let_in(&tag, log);
+                    servers::let_in(&tag, log, kept);
                     if args[0] == "start" {
                         log(tr("A new world takes a minute the first time").into());
                     }
@@ -842,6 +860,10 @@ impl Launcher {
                 }
                 true
             }
+            Event::Firewall(why) => {
+                s.firewall = why;
+                true
+            }
             Event::Done(result) => {
                 s.busy = None;
                 s.polled = None;
@@ -1073,8 +1095,8 @@ impl Launcher {
         };
         STARTED_HERE.lock().unwrap().push(dir.clone());
         self.servers.restart_needed.clear();
-        self.server_job("Starting", move |log| {
-            servers::let_in(&tag, log);
+        self.server_job("Starting", move |log, kept| {
+            servers::let_in(&tag, log, kept);
             if let Some(api) = servers::Api::open(&dir) {
                 if let Ok(status) = api.call("GET", "/api/v1/status", None) {
                     if status["phase"] == "stopped"
@@ -1098,7 +1120,7 @@ impl Launcher {
         let Some(tag) = self.selected().map(str::to_owned) else {
             return;
         };
-        self.server_job("Stopping", move |log| {
+        self.server_job("Stopping", move |log, _| {
             // The running server's API first; when it can't be reached or refuses, the CLI,
             // whose error is the job's.
             let via_api = servers::Api::open(&dir)
@@ -1117,8 +1139,8 @@ impl Launcher {
         let Some(tag) = self.selected().map(str::to_owned) else {
             return;
         };
-        self.server_job("Restarting", move |log| {
-            servers::let_in(&tag, log);
+        self.server_job("Restarting", move |log, kept| {
+            servers::let_in(&tag, log, kept);
             // The running server's API first; when it can't be reached or refuses, the CLI,
             // whose error is the job's.
             let via_api = servers::Api::open(&dir)
@@ -1872,6 +1894,25 @@ impl Launcher {
                             .text_color(t.muted)
                             .truncate()
                             .child(busy_line(label, &last)),
+                    ),
+            );
+        }
+        // Said under the progress bar a moment ago, and kept: the server runs, but the others
+        // cannot enter it yet.
+        if let Some(why) = self.servers.firewall.clone() {
+            page = page.child(
+                plate(&t)
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .p(px(16.))
+                    .child(div().flex_none().size(px(6.)).bg(t.warn))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(px(theme::UI.px))
+                            .text_color(t.ink)
+                            .child(why),
                     ),
             );
         }
@@ -3033,7 +3074,7 @@ impl Launcher {
                             .zip(this.selected().map(str::to_owned))
                         {
                             let (name, restored) = (name.clone(), restored.clone());
-                            this.server_job("Restoring", move |log| {
+                            this.server_job("Restoring", move |log, _| {
                                 servers::run_streamed(&tag, &dir, &["restore", &name, "--yes"], log)
                                     .map(|_| restored)
                             });
@@ -3063,7 +3104,7 @@ impl Launcher {
                         this.servers.confirm_backup_delete = None;
                         if let Some(dir) = this.servers.open.clone() {
                             let (to_delete, gone) = (to_delete.clone(), gone.clone());
-                            this.server_job("Deleting the backup", move |_| {
+                            this.server_job("Deleting the backup", move |_, _| {
                                 servers::delete_backup(&dir, &to_delete)
                                     .map(|_| gone)
                                     .map_err(Problem::plain)

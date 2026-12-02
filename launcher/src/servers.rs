@@ -251,9 +251,10 @@ fn log_length(dir: &Path) -> u64 {
 }
 
 /// Before a hosted server runs: the firewall of this PC lets the other students in, or whoever
-/// may open it is asked, again at each start until it is ([`crate::firewall`]). Said in `line`.
-pub fn let_in(tag: &str, line: &dyn Fn(String)) {
-    crate::firewall::let_servers_in(tag, line);
+/// may open it is asked, again at each start until it is ([`crate::firewall`]). Said in `line`;
+/// `kept` receives why the others still cannot enter, to keep showing while the server runs.
+pub fn let_in(tag: &str, line: &dyn Fn(String), kept: &dyn Fn(Option<String>)) {
+    crate::firewall::let_servers_in(tag, line, kept);
 }
 
 /// Runs one `horizon-server` command to its end: what it printed, or the problem in plain words.

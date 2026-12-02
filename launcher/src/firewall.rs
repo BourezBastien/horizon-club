@@ -19,13 +19,15 @@ use std::path::{Path, PathBuf};
 /// Before a hosted server of the build `tag` runs ([`crate::servers::let_in`]): every kind of
 /// network lets the servers' ports in, and nothing stops the programs that listen. When not,
 /// whoever is at the keyboard is asked, and the rules are read again. Said in `line`, as the
-/// job's other words are, for a student to show an adult. Nothing is asked while the servers
+/// job's other words are, which pass with its progress bar: so, while the others still cannot
+/// enter, the sentence that says why goes to `kept`, to stay on the page while the server runs
+/// (None once they can), for a student to show an adult. Nothing is asked while the servers
 /// stay on this computer alone, as a try's do.
-pub fn let_servers_in(tag: &str, line: &dyn Fn(String)) {
+pub fn let_servers_in(tag: &str, line: &dyn Fn(String), kept: &dyn Fn(Option<String>)) {
     #[cfg(windows)]
-    windows::ask(tag, line);
+    windows::ask(tag, line, kept);
     #[cfg(not(windows))]
-    let _ = (tag, line);
+    let _ = (tag, line, kept);
 }
 
 /// Whether the hosted servers can be reached by the rules as Windows wrote them
@@ -93,7 +95,7 @@ mod windows {
     const TAKEN: &str = "pc-setup";
 
     /// [`super::let_servers_in`].
-    pub(super) fn ask(tag: &str, line: &dyn Fn(String)) {
+    pub(super) fn ask(tag: &str, line: &dyn Fn(String), kept: &dyn Fn(Option<String>)) {
         if trying() || !asking() {
             return;
         }
@@ -101,7 +103,10 @@ mod windows {
             return;
         };
         match rules() {
-            Ok(rules) if judged(&rules, &programs, ports) => return,
+            Ok(rules) if judged(&rules, &programs, ports) => {
+                kept(None);
+                return;
+            }
             Ok(_) => line(
                 tr(
                     "Windows' firewall keeps the other students out of the servers this PC \
@@ -110,11 +115,14 @@ mod windows {
                 .to_owned(),
             ),
             Err(why) => {
-                line(trf(
+                // Nothing can say whether they can enter: said, and kept.
+                let said = trf(
                     "The firewall of this PC could not be read ({error}): nothing can say \
                      whether the other students can enter its servers.",
                     &[("error", &why)],
-                ));
+                );
+                line(said.clone());
+                kept(Some(said));
                 return;
             }
         }
@@ -126,15 +134,16 @@ mod windows {
             .is_some_and(|rules| judged(&rules, &programs, ports));
         if open {
             line(tr("The firewall now lets the other students in.").to_owned());
+            kept(None);
         } else {
-            line(
-                tr(
-                    "The firewall still keeps them out: the other students cannot join the \
-                     servers this PC hosts until an administrator says yes. The question comes \
-                     back each time a server starts.",
-                )
-                .to_owned(),
-            );
+            let said = tr(
+                "The firewall still keeps them out: the other students cannot join the servers \
+                 this PC hosts until an administrator says yes. The question comes back each \
+                 time a server starts.",
+            )
+            .to_owned();
+            line(said.clone());
+            kept(Some(said));
         }
     }
 

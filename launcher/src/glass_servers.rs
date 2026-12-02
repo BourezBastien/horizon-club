@@ -342,6 +342,10 @@ impl Launcher {
                 ),
             );
         }
+        // Kept from the job that started the server: it runs, but the others cannot enter it yet.
+        if let Some(why) = self.servers.firewall.clone() {
+            out.push(line(Some(ui::warn()), why));
+        }
         if let Some(n) = self.servers.note.clone() {
             out.push(line(Some(ui::live()), n));
         }
