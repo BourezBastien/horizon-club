@@ -10,6 +10,10 @@
 //! plays offline (`online_mode = false`: the edition has no accounts) and takes a port from the
 //! club's `[hosting]` range. It lives as long as its launcher window, which stops the servers it
 //! started when it closes, and announces it in `<root>\online\` while it runs (`online.rs`).
+//!
+//! The student who makes a server is its operator at [`OPERATOR_LEVEL`]: they play with the game,
+//! and cannot forbid, send away or promote a player ([`refused`]). Before a server runs, what it
+//! kept from before this rule, and from before the first names, is set right ([`prepare_run`]).
 
 use crate::backend;
 use serde::{Deserialize, Serialize};
@@ -635,6 +639,8 @@ pub fn settings_args(spec: &NewServer, resources: &Path) -> Vec<String> {
         format!("engine.resources={}", resources.display()),
         format!("backups.every={AUTO_BACKUP}"),
         format!("{}={}", FORCE_MODE.0, FORCE_MODE.1),
+        // Whoever is made an operator from now on is no more than the club lets a student be.
+        format!("properties.op-permission-level={OPERATOR_LEVEL}"),
     ]
 }
 
@@ -712,6 +718,9 @@ pub fn create(
         &settings.iter().map(String::as_str).collect::<Vec<_>>(),
     )
     .map_err(undo)?;
+    // `init` made the first player an operator at the level of a server of its own; a hosted
+    // one's operators are no more than the club lets a student be.
+    cap_operators(&dir);
     let entry = Entry { name, dir };
     add(entry.clone()).map_err(Problem::plain)?;
     Ok(entry)
@@ -855,20 +864,15 @@ fn open_listed(entries: &[Entry], open: &mut dyn FnMut(&Path) -> Result<(), Prob
 
 /// A list file's names (`whitelist.json`, `ops.json`, `banned-players.json`), as vanilla writes them.
 pub fn names(dir: &Path, file: &str) -> Vec<String> {
-    fs::read_to_string(dir.join(file))
-        .ok()
-        .and_then(|t| serde_json::from_str::<Vec<Value>>(&t).ok())
-        .unwrap_or_default()
-        .iter()
-        .filter_map(|e| e["name"].as_str().map(str::to_string))
+    entries(dir, file)
+        .into_iter()
+        .map(|(name, _)| name)
         .collect()
 }
 
 /// A list file's names with their UUIDs (empty when the file has none).
 pub fn entries(dir: &Path, file: &str) -> Vec<(String, String)> {
-    fs::read_to_string(dir.join(file))
-        .ok()
-        .and_then(|t| serde_json::from_str::<Vec<Value>>(&t).ok())
+    read_list(dir, file)
         .unwrap_or_default()
         .iter()
         .filter_map(|e| {
@@ -876,6 +880,142 @@ pub fn entries(dir: &Path, file: &str) -> Vec<(String, String)> {
             Some((name, e["uuid"].as_str().unwrap_or_default().to_string()))
         })
         .collect()
+}
+
+/// A list file as vanilla writes it: an array of players. None when it is not there or is not one.
+fn read_list(dir: &Path, file: &str) -> Option<Vec<Value>> {
+    serde_json::from_str(&fs::read_to_string(dir.join(file)).ok()?).ok()
+}
+
+// ----- What a hosted server lets its operators do -------------------------------------------------
+
+/// What an operator of a hosted server is: vanilla's level 2, the one that plays with the game
+/// (`gamemode`, `tp`, `give`, `time`, `difficulty`, `gamerule`…) and not with the server: `ban`,
+/// `kick`, `op`, `whitelist` and `stop` ask for level 3 or 4. Students are operators of their
+/// own servers, and who is kept out of the club is the supervisor's to say.
+pub const OPERATOR_LEVEL: u8 = 2;
+
+/// Before a hosted server runs: an operator it made before this rule is no more than the club
+/// lets a student be ([`cap_operators`]), the next ones are made so (`op-permission-level`),
+/// and the players it still knows by a name of before are known by today's
+/// ([`carry_names`], [`crate::identity::carry`]). Nothing here is said: the server plays all the
+/// same when one of them cannot be done, and it is tried again next time.
+pub fn prepare_run(tag: &str, dir: &Path) {
+    let level = OPERATOR_LEVEL.to_string();
+    if file_setting(dir, "properties", "op-permission-level").as_deref() != Some(level.as_str()) {
+        let _ = set_config(
+            tag,
+            dir,
+            &[("properties.op-permission-level", level.clone())],
+        );
+    }
+    cap_operators(dir);
+    let book = crate::identity::phone_book();
+    if !book.is_empty() {
+        carry_names(dir, &book);
+        if let Some(world) = file_setting(dir, "world", "name") {
+            crate::identity::carry(&dir.join(world), &book);
+        }
+    }
+}
+
+/// Makes every operator of the server in `dir` no more than [`OPERATOR_LEVEL`]: one the server
+/// made at its own level (4) can forbid a player. Whether the file had to be written.
+pub fn cap_operators(dir: &Path) -> bool {
+    let Some(operators) = read_list(dir, "ops.json") else {
+        return false;
+    };
+    let too_much = |op: &Value| {
+        op["level"]
+            .as_u64()
+            .is_some_and(|level| level > u64::from(OPERATOR_LEVEL))
+    };
+    if !operators.iter().any(too_much) {
+        return false;
+    }
+    let capped: Vec<Value> = operators
+        .into_iter()
+        .map(|mut op| {
+            if too_much(&op) {
+                op["level"] = Value::from(OPERATOR_LEVEL);
+            }
+            op
+        })
+        .collect();
+    serde_json::to_string(&capped)
+        .ok()
+        .and_then(|text| fs::write(dir.join("ops.json"), text).ok())
+        .is_some()
+}
+
+/// Carries the players a server still knows by a name of before to today's, in its operators
+/// and in the list of those who may join, as `book` pairs them ([`crate::identity::phone_book`]):
+/// on a server another student made, they keep their place and their rights under their new
+/// name. An entry of before goes when today's is already there. Whether a file was written.
+pub fn carry_names(dir: &Path, book: &[(String, String)]) -> bool {
+    let mut written = false;
+    for file in ["ops.json", "whitelist.json"] {
+        let Some(list) = read_list(dir, file) else {
+            continue;
+        };
+        let today: Vec<String> = list
+            .iter()
+            .filter_map(|e| e["name"].as_str().map(str::to_owned))
+            .collect();
+        let mut kept = Vec::new();
+        let mut changed = false;
+        for mut entry in list {
+            let former = entry["name"].as_str().unwrap_or_default();
+            match book.iter().find(|(had, _)| had == former) {
+                None => kept.push(entry),
+                Some((_, name)) if today.iter().any(|there| there == name) => changed = true,
+                Some((_, name)) => {
+                    entry["name"] = Value::from(name.as_str());
+                    entry["uuid"] = Value::from(crate::identity::player_id(name));
+                    kept.push(entry);
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            written = serde_json::to_string(&kept)
+                .ok()
+                .and_then(|text| fs::write(dir.join(file), text).ok())
+                .is_some()
+                || written;
+        }
+    }
+    written
+}
+
+/// What the console of a hosted server refuses a student: to forbid, pardon or send away a
+/// player (`ban`, `ban-ip`, `pardon`, `pardon-ip`, `kick`), by whatever road the command comes
+/// (`execute … run`, the `minecraft:` prefix). Why, when it is refused.
+pub fn refused(line: &str) -> Option<String> {
+    let words: Vec<&str> = line
+        .trim()
+        .trim_start_matches('/')
+        .split_whitespace()
+        .collect();
+    let mut at = 0;
+    // What `execute` runs with the console's rights: the command after its `run`.
+    while words.get(at) == Some(&"execute") {
+        at += words[at + 1..].iter().position(|word| *word == "run")? + 2;
+    }
+    let word = words
+        .get(at)
+        .copied()
+        .unwrap_or_default()
+        .trim_start_matches("minecraft:");
+    ["ban", "ban-ip", "pardon", "pardon-ip", "kick"]
+        .contains(&word)
+        .then(|| {
+            crate::i18n::tr(
+            "Students of the club cannot forbid, pardon or send away a player. If someone goes \
+             too far, tell the club's supervisor.",
+        )
+        .to_string()
+        })
 }
 
 /// A backup, as `horizon-server backups --json` lists it.

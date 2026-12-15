@@ -125,6 +125,9 @@ impl Launcher {
         // The club's file, read before the first frame: the window is in the club's language and
         // says what keeps the game from starting, if anything.
         this.reload_club();
+        // What the players of this computer had under their names of before is carried to
+        // today's: this launcher's own name is claimed by now, so the club's book says it.
+        horizon_launcher::identity::carry_on_this_computer();
         // A newer launcher on GitHub, for a session that may put it on the share.
         this.update.begin(&horizon_launcher::club::root());
         this

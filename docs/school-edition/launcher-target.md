@@ -75,8 +75,18 @@ same file when it changes: `lan:true|false`, and one `server:<address>` line for
 There are no accounts. The student's name comes from their Windows session:
 
 - the login is `USERNAME` (fallback: the part after the last `\` of `USERDOMAIN\USERNAME`);
-- it is folded to ASCII (accents dropped), lower-cased, and only letters, digits and `_` are kept;
-  the first letter is capitalised: `j.dupont` becomes `Jdupont`;
+- a session written `family.first` (`dupont.marie`, as the college's are) plays under its first
+  name alone, since 0.6.3: `Marie`. A name shows no family name, in the game as on the share.
+  The first name is folded to ASCII (accents dropped) and capitalised again after a hyphen, an
+  apostrophe, a space or a dot (`marie-claire` is `MarieClaire`);
+- when two students of the club have the same first name, the one whose launcher claimed it
+  first keeps it, and the other adds the first letter of the family name, then one more
+  (`Marie`, `Marie_D`, `Marie_Du`). The claims are files in `<root>\online\names\`, named after
+  today's name and holding the one before (`Dmarie`). A first name under three letters is never
+  alone (`Li_D`); a name never passes 16 letters, and when every one is taken the last is kept;
+- any other login is folded as before: to ASCII (accents dropped), lower-cased, with only
+  letters, digits and `_` kept and the first letter capitalised (`Dupont_Jean-Luc2` becomes
+  `Dupont_jeanluc2`);
 - longer than 16 characters: the first 12, `_`, and three hexadecimal characters of a stable
   hash of the folded login (FNV-1a, 32 bits: its low 12 bits), so the same login gives the same
   name on every PC and two long logins that begin the same stay apart;
@@ -85,6 +95,12 @@ There are no accounts. The student's name comes from their Windows session:
   that this session is shared.
 
 The name is passed to the game with `--name`. Nothing else identifies a student.
+
+What a player had under a name of before (their data, advancements and statistics in a world,
+their place among a server's operators and in its whitelist) is carried to today's name: when
+the launcher starts, in the worlds and the servers of the computer, and before a server runs, as
+`online\names\` tells which name was which (`identity::carry`, `servers::carry_names`). A friends
+list still names the players as they were called before, and is to be made again once.
 
 ## 5. Play
 
@@ -160,8 +176,13 @@ Kept as it works today, with these changes:
   launcher folder). A server the student creates is open to the whole club from the start, the
   student being its operator; its Settings tab can make it the student's and their friends'
   alone. (Changed on 2026-12-01, after the first club: a new server was friends-only, and nobody
-  else could enter.) The Players tab has the same cards, with the buttons that
-  make an operator, let in, remove, kick and ban;
+  else could enter.) The Players tab has the same cards, with the buttons that make an operator
+  and that let in or remove. Since 0.6.3 no student kicks or bans a player from a hosted server:
+  the student is its operator at vanilla's level 2 (`op-permission-level`), which plays with the
+  game (`gamemode`, `tp`, `give`, `time`…) and cannot `ban`, `kick`, `op`, `whitelist` or `stop`;
+  the console of the page refuses `ban`, `ban-ip`, `pardon`, `pardon-ip` and `kick`
+  (`servers::refused`); and before a server runs, the operators it made before are brought to
+  that level (`servers::prepare_run`). Who is kept out of the club is the supervisor's to say;
 - the server's folder is never shown nor opened from the window: the lists say its mode, how
   many players it takes and how many backups it holds, and a game that did not start shows its
   log in the window;

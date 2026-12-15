@@ -529,6 +529,7 @@ impl Launcher {
             let result = match args.first().copied() {
                 Some("start" | "restart") => {
                     servers::let_in(&tag, log, kept);
+                    servers::prepare_run(&tag, &dir);
                     if args[0] == "start" {
                         log(tr("A new world takes a minute the first time").into());
                     }
@@ -1069,6 +1070,7 @@ impl Launcher {
     }
 
     /// A command for the running game, through the control API; its answer shows in the console.
+    /// What only the club's supervisor decides is refused there, and said there ([`servers::refused`]).
     fn api_command(&mut self, line: String) {
         let Some(dir) = self.servers.open.clone() else {
             return;
@@ -1076,6 +1078,10 @@ impl Launcher {
         let tx = self.servers.tx.clone();
         self.servers.log.push_back(format!("> {line}"));
         self.servers.console_scroll.handle.scroll_to_bottom();
+        if let Some(why) = servers::refused(&line) {
+            self.servers.log.push_back(why);
+            return;
+        }
         std::thread::spawn(move || {
             let result = servers::Api::open(&dir)
                 .ok_or_else(|| "The server isn't running.".to_string())
@@ -1097,6 +1103,8 @@ impl Launcher {
         self.servers.restart_needed.clear();
         self.server_job("Starting", move |log, kept| {
             servers::let_in(&tag, log, kept);
+            // The operators, and the players it knew by a name of before, are set right before it runs.
+            servers::prepare_run(&tag, &dir);
             if let Some(api) = servers::Api::open(&dir) {
                 if let Ok(status) = api.call("GET", "/api/v1/status", None) {
                     if status["phase"] == "stopped"
@@ -1141,6 +1149,8 @@ impl Launcher {
         };
         self.server_job("Restarting", move |log, kept| {
             servers::let_in(&tag, log, kept);
+            // A restart reads the server's lists again: they are set right before.
+            servers::prepare_run(&tag, &dir);
             // The running server's API first; when it can't be reached or refuses, the CLI,
             // whose error is the job's.
             let via_api = servers::Api::open(&dir)
@@ -2280,38 +2290,22 @@ impl Launcher {
         let mut online = div().flex().flex_col().border_t_1().border_color(rule);
         for (i, p) in status.players.clone().into_iter().enumerate() {
             let op = is_op(&p.name);
-            let (n1, n2, n3) = (p.name.clone(), p.name.clone(), p.name.clone());
-            let actions = div()
-                .flex()
-                .gap(px(2.))
-                .child(self.small(
-                    SharedString::from(format!("online-op-{i}")),
-                    if op {
-                        "Remove operator"
-                    } else {
-                        "Make operator"
-                    },
-                    idle,
-                    cx,
-                    move |this| {
-                        let verb = if op { "deop" } else { "op" };
-                        this.server_command("Changing operators", vec![verb.into(), n1.clone()]);
-                    },
-                ))
-                .child(self.small(
-                    SharedString::from(format!("online-kick-{i}")),
-                    "Kick",
-                    running,
-                    cx,
-                    move |this| this.api_command(format!("kick {n2}")),
-                ))
-                .child(self.small(
-                    SharedString::from(format!("online-ban-{i}")),
-                    "Ban",
-                    running,
-                    cx,
-                    move |this| this.api_command(format!("ban {n3}")),
-                ));
+            let n1 = p.name.clone();
+            // An operator can be made and unmade; who is kept out is the supervisor's to say.
+            let actions = div().flex().gap(px(2.)).child(self.small(
+                SharedString::from(format!("online-op-{i}")),
+                if op {
+                    "Remove operator"
+                } else {
+                    "Make operator"
+                },
+                idle,
+                cx,
+                move |this| {
+                    let verb = if op { "deop" } else { "op" };
+                    this.server_command("Changing operators", vec![verb.into(), n1.clone()]);
+                },
+            ));
             let ping = p
                 .ping
                 .map(|ms| trf("{ms} ms ping", &[("ms", &ms.to_string())]));
@@ -2405,7 +2399,7 @@ impl Launcher {
                 .justify_end()
                 .gap(px(2.));
             if !mine {
-                let (n1, n2, n3) = (name.clone(), name.clone(), name.clone());
+                let (n1, n2) = (name.clone(), name.clone());
                 actions = actions
                     .child(self.small(
                         SharedString::from(format!("card-op-{i}")),
@@ -2440,13 +2434,6 @@ impl Launcher {
                                 vec!["whitelist".into(), verb.into(), n2.clone()],
                             );
                         },
-                    ))
-                    .child(self.small(
-                        SharedString::from(format!("card-ban-{i}")),
-                        "Ban",
-                        running,
-                        cx,
-                        move |this| this.api_command(format!("ban {n3}")),
                     ));
             }
             let notes: Vec<String> = if mine {
@@ -2455,7 +2442,7 @@ impl Launcher {
                 vec![
                     op.then(|| {
                         if listed {
-                            tr("Operator: can run every command")
+                            tr("Operator: changes the game mode, teleports, gives")
                         } else {
                             tr("Operator (not on the list: can join anyway)")
                         }

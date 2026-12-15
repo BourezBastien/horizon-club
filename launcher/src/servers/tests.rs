@@ -64,10 +64,114 @@ fn create_asks_init_and_config_set() {
     // supervisor's own period.
     assert!(
         args.ends_with(&format!(
-            "{tail} backups.every=10m properties.force-gamemode=true"
+            "{tail} backups.every=10m properties.force-gamemode=true \
+             properties.op-permission-level=2"
         )),
         "{args}"
     );
+}
+
+/// An operator a hosted server made before the club's rule (at the level of a server's own, 4)
+/// is brought back to what a student may be; one already there is left alone, and so is a file
+/// that is not there.
+#[test]
+fn an_operator_is_no_more_than_the_club_lets_a_student_be() {
+    let dir = scratch("operators");
+    assert!(!cap_operators(&dir), "no operators yet");
+    let op = |name: &str, level: u8| json!({"uuid": crate::identity::player_id(name), "name": name, "level": level, "bypassesPlayerLimit": false});
+    fs::write(
+        dir.join("ops.json"),
+        serde_json::to_string(&vec![op("Marie", 4), op("Jean", 2)]).unwrap(),
+    )
+    .unwrap();
+    assert!(cap_operators(&dir));
+    let after: Vec<Value> =
+        serde_json::from_str(&fs::read_to_string(dir.join("ops.json")).unwrap()).unwrap();
+    assert_eq!(after, vec![op("Marie", 2), op("Jean", 2)]);
+    assert!(!cap_operators(&dir), "nothing more to bring back");
+}
+
+/// A server still knows players by a name of before (`Dmarie`) in its operators and in the list
+/// of those who may join: each is carried to today's name and identifier; an entry of before goes
+/// when today's is already there; a player nobody's book names is left alone.
+#[test]
+fn a_server_s_players_are_known_by_today_s_names() {
+    let dir = scratch("names");
+    let book = [
+        ("Dmarie".to_owned(), "Marie".to_owned()),
+        ("Jdupont".to_owned(), "Jean".to_owned()),
+    ];
+    assert!(!carry_names(&dir, &book), "no lists yet");
+    fs::write(
+        dir.join("ops.json"),
+        serde_json::to_string(&vec![
+            json!({"uuid": "old-marie", "name": "Dmarie", "level": 2}),
+            json!({"uuid": "steve", "name": "Steve", "level": 2}),
+        ])
+        .unwrap(),
+    )
+    .unwrap();
+    fs::write(
+        dir.join("whitelist.json"),
+        serde_json::to_string(&vec![
+            json!({"uuid": "old-jean", "name": "Jdupont"}),
+            json!({"uuid": "new-jean", "name": "Jean"}),
+        ])
+        .unwrap(),
+    )
+    .unwrap();
+    assert!(carry_names(&dir, &book));
+    assert_eq!(
+        entries(&dir, "ops.json"),
+        vec![
+            ("Marie".to_owned(), crate::identity::player_id("Marie")),
+            ("Steve".into(), "steve".into()),
+        ]
+    );
+    // The level and the other fields stay.
+    let ops: Vec<Value> =
+        serde_json::from_str(&fs::read_to_string(dir.join("ops.json")).unwrap()).unwrap();
+    assert_eq!(ops[0]["level"], 2);
+    // Today's Jean was already there: the one of before is not a player of this server any more.
+    assert_eq!(
+        entries(&dir, "whitelist.json"),
+        vec![("Jean".to_owned(), "new-jean".to_owned())]
+    );
+    assert!(!carry_names(&dir, &book), "nothing more to carry");
+}
+
+/// The console of a hosted server refuses to forbid, pardon or send away a player, by whatever
+/// road the command comes, and takes every other command.
+#[test]
+fn the_console_refuses_what_only_the_supervisor_decides() {
+    for line in [
+        "ban Marie",
+        "/ban-ip 10.0.0.1",
+        "  kick Marie ",
+        "minecraft:pardon Marie",
+        "pardon-ip 10.0.0.1",
+        "execute as @a at @p run ban Marie",
+        "execute run kick Marie",
+        "execute as @a run execute run minecraft:ban Marie",
+        "execute in minecraft:overworld positioned as @e[limit=1] run ban Marie",
+    ] {
+        let said = refused(line);
+        assert!(said.is_some(), "{line}");
+        assert!(said.unwrap().contains("supervisor"), "{line}");
+    }
+    for line in [
+        "",
+        "say Hello",
+        "gamemode creative Marie",
+        "whitelist add Marie",
+        "stop",
+        "execute as @a run tp Marie 0 64 0",
+        "banlist",
+        "kickme",
+        "title Marie title {\"text\":\"ban\"}",
+    ] {
+        assert_eq!(refused(line), None, "{line}");
+    }
 }
 
 /// A hosted server takes a port from the club's `[hosting]` range, never outside it.
