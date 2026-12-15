@@ -13,7 +13,8 @@
 //!
 //! The same program puts the club's root program on the desktop every account of the PC sees,
 //! with its address and its icon. Before a server starts, that copy is looked for too
-//! ([`desktop_holds`]): missing, or not the club's, and the same question is asked again.
+//! ([`desktop_holds`]): missing, or not the club's, and the same question is asked again, for
+//! a club on a share as the firewall is.
 
 #[cfg(any(windows, test))]
 use crate::firewall_rules::Rule;
@@ -245,9 +246,15 @@ mod windows {
     }
 
     /// Whether the desktop every account of this PC sees holds the club's program
-    /// ([`super::desktop_holds`]): its own root program's file against the copy.
+    /// ([`super::desktop_holds`]): its own root program's file against the copy. A folder of
+    /// this computer alone is a try: no desktop of the room's PCs holds its program, and nothing
+    /// is asked for one.
     fn on_desktop() -> Result<(), String> {
-        let at_root = crate::club::root().join(crate::update::BOOTSTRAP);
+        let root = crate::club::root();
+        if !crate::address::on_a_share(&crate::address::every_pc(&root)) {
+            return Ok(());
+        }
+        let at_root = root.join(crate::update::BOOTSTRAP);
         let mine = std::fs::read(&at_root).map_err(|error| {
             trf(
                 "{file} cannot be read ({error}).",

@@ -99,8 +99,8 @@ The name is passed to the game with `--name`. Nothing else identifies a student.
 What a player had under a name of before (their data, advancements and statistics in a world,
 their place among a server's operators and in its whitelist) is carried to today's name: when
 the launcher starts, in the worlds and the servers of the computer, and before a server runs, as
-`online\names\` tells which name was which (`identity::carry`, `servers::carry_names`). A friends
-list still names the players as they were called before, and is to be made again once.
+`online\names\` tells which name was which (`identity::carry`, `servers::carry_names`). A student's
+friends list is carried the same way, at each start of their launcher (`identity::carried_names`).
 
 ## 5. Play
 

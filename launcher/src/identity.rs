@@ -321,16 +321,38 @@ pub fn carry(world: &Path, book: &[(String, String)]) -> usize {
     carried
 }
 
+/// Carries the names in a list of players (the launcher's friends) from those of before to
+/// today's, as `book` pairs them. A player is kept once, at the first place they are named.
+pub fn carried_names(players: &[String], book: &[(String, String)]) -> Vec<String> {
+    let mut today: Vec<String> = Vec::new();
+    for player in players {
+        let name = book
+            .iter()
+            .find(|(had, _)| had == player)
+            .map_or(player.clone(), |(_, name)| name.clone());
+        if !today.contains(&name) {
+            today.push(name);
+        }
+    }
+    today
+}
+
 /// Carries what the players of this computer had under their names of before to today's
-/// ([`carry`]), where the launcher finds their files: in each world of the game's saves, and in
-/// each server the launcher hosts (its world and its lists). On a thread of its own: nothing
-/// waits for it, and a server carries again before it runs
-/// (`servers::prepare_run`), for a player whose name came later.
+/// ([`carry`]), where the launcher finds their files: in each world of the game's saves, in each
+/// server the launcher hosts (its world and its lists), and in the student's friends
+/// ([`carried_names`]). On a thread of its own: nothing waits for it, and it runs at each start
+/// of the launcher, so a player whose name came later is caught then; a server carries again
+/// before it runs (`servers::prepare_run`).
 pub fn carry_on_this_computer() {
     std::thread::spawn(|| {
         let book = phone_book();
         if book.is_empty() {
             return;
+        }
+        let friends = crate::friends::load();
+        let today = carried_names(&friends, &book);
+        if today != friends {
+            let _ = crate::friends::save(&today);
         }
         for (_, world) in crate::servers::player_worlds() {
             carry(&world, &book);
@@ -467,6 +489,27 @@ mod tests {
         let shut = names.path().join("shut");
         fs::write(&shut, "a file, not a folder").unwrap();
         assert_eq!(claim(&shut, "Marie", "Dmarie"), None);
+    }
+
+    /// A friends list names the players as they are called today: one whose name came with the
+    /// first names is carried, one who kept their name stays, and nobody is in it twice.
+    #[test]
+    fn a_friends_list_names_its_players_as_they_are_called_today() {
+        let book = [
+            ("Dmarie".to_owned(), "Marie".to_owned()),
+            ("Jdupont".to_owned(), "Jean".to_owned()),
+        ];
+        let players = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            carried_names(&players(&["Jdupont", "Bob", "Dmarie"]), &book),
+            players(&["Jean", "Bob", "Marie"])
+        );
+        // A friend who is Marie today under another name of before is not kept twice.
+        assert_eq!(
+            carried_names(&players(&["Marie", "Dmarie"]), &book),
+            players(&["Marie"])
+        );
+        assert_eq!(carried_names(&players(&["Bob"]), &[]), players(&["Bob"]));
     }
 
     /// The player's identifier is vanilla's own: the published one of a name without an account.
