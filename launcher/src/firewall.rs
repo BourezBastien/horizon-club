@@ -583,11 +583,15 @@ mod tests {
     #[ignore = "changes this machine's firewall: for one that is thrown away after"]
     fn a_server_windows_was_told_to_stop_is_let_in_again_by_the_program_that_sets_a_pc_up() {
         use crate::firewall_rules;
-        let setter = std::env::var_os("HORIZON_FIREWALL_SETUP").unwrap_or_default();
-        assert!(
-            !setter.is_empty(),
-            "HORIZON_FIREWALL_SETUP names no program"
-        );
+        let built = std::env::var_os("HORIZON_FIREWALL_SETUP").unwrap_or_default();
+        assert!(!built.is_empty(), "HORIZON_FIREWALL_SETUP names no program");
+        // A club's root program as the installer leaves it: carrying its folder's address, which
+        // the copy it puts on the desktop needs (one without it is refused, and sets nothing up).
+        let club = tempfile::tempdir().unwrap();
+        let at_root = club.path().join(crate::update::BOOTSTRAP);
+        std::fs::copy(&built, &at_root).unwrap();
+        crate::address::write_into(&at_root, club.path()).unwrap();
+        let setter: PathBuf = at_root;
         // A program that is on every machine, copied nowhere: on a runner, netsh, with the
         // rights, said of a copy under its TEMP (empty, then with a program's bytes) that « the
         // application name could not be resolved ».
@@ -675,7 +679,7 @@ mod tests {
                 ports.0,
                 ports.1
             );
-            let ended = super::windows::elevated(Path::new(&setter), &arguments);
+            let ended = super::windows::elevated(&setter, &arguments);
             assert_eq!(
                 ended,
                 Ok(0),
