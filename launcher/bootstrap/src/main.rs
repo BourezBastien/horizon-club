@@ -6,7 +6,8 @@
 //! It lives at the share's root, and a copy of it is what each PC of the room gets: the
 //! installer writes the club folder's address into that copy ([`ADDRESS`]), so, taken onto a
 //! desktop, it still starts the launcher from the share. The program at the root needs no
-//! address: the folder is its own.
+//! address: the folder is its own. A copy that carries none opens nothing, so one is never put
+//! on a desktop ([`set_up`]), and a copy opened anyway says what to do ([`Where::None`]).
 //!
 //! Once per PC, it sets the PC up for the club ([`set_up`]): the firewall lets in the servers
 //! students host and stops no program of the club's, and the program is put on the desktop every
@@ -90,25 +91,41 @@ fn main() {
     {
         std::process::exit(set_up(&exe, &asked(arguments)));
     }
-    let (root, elsewhere) = root_of(&exe);
+    let found = root_of(&exe);
     // `HORIZON_BOOTSTRAP_WHERE`: says which folder it would start the launcher from (the address
     // its file carries, when it carries one), and starts nothing. For a check of a copy of this
     // program.
     if std::env::var_os("HORIZON_BOOTSTRAP_WHERE").is_some_and(|set| !set.is_empty()) {
-        println!("{}", elsewhere.as_deref().unwrap_or(&root).display());
+        let folder = match &found {
+            Where::Here(root) | Where::There(root) | Where::Unreachable(root) => root.clone(),
+            // A copy that carries no address would look for the club in its own folder.
+            Where::None => exe.parent().map(PathBuf::from).unwrap_or_default(),
+        };
+        println!("{}", folder.display());
         return;
     }
     // `HORIZON_BOOTSTRAP_PC`: says whether this PC would be asked to be set up, and why, and
     // starts nothing. `HORIZON_BOOTSTRAP_NO_PC_SETUP`: never asks, here nor in the launcher
     // this starts. Both for a try of a club.
     if std::env::var_os("HORIZON_BOOTSTRAP_PC").is_some_and(|set| !set.is_empty()) {
-        println!("{}", pc_report(&exe, &root));
+        // A copy that carries no address would look for the club in its own folder.
+        let own = exe.parent().map(PathBuf::from).unwrap_or_default();
+        let root = match &found {
+            Where::Here(root) | Where::There(root) | Where::Unreachable(root) => root,
+            Where::None => &own,
+        };
+        println!("{}", pc_report(&exe, root));
         return;
     }
     let data = data_dir();
-    if let Some(address) = elsewhere {
-        fail(&data, &say(Message::Unreachable, &[&address.display()]));
-    }
+    let root = match found {
+        Where::Here(root) | Where::There(root) => root,
+        Where::Unreachable(address) => {
+            fail(&data, &say(Message::Unreachable, &[&address.display()]))
+        }
+        // Said as it is, with what mends it: not as a folder where nothing is installed.
+        Where::None => fail(&data, &say(Message::NoAddress, &[&exe.display()])),
+    };
     if std::env::var_os("HORIZON_BOOTSTRAP_NO_PC_SETUP").is_none() {
         pc_setup(&exe, &root, &data);
     }
@@ -120,19 +137,34 @@ fn main() {
     std::process::exit(code);
 }
 
-/// The club's folder for the program at `exe`, and, when its file carries an address that names
-/// no folder it can reach, that address: its own folder, when that holds `app\current.txt` (the
-/// program at the share's root); else the address its file carries, when that folder is a club's.
-/// A folder reached through a mapped drive is named by the share's own path: the one the
-/// installer wrote, and every PC reaches.
-fn root_of(exe: &Path) -> (PathBuf, Option<PathBuf>) {
+/// Where the club is for the program at `exe`. In the program's own folder, when that holds
+/// `app\current.txt` (the program at the share's root); else at the address its file carries,
+/// when that folder is a club's; else nowhere, and why. A folder reached through a mapped drive
+/// is named by the share's own path: the one the installer wrote, and every PC reaches.
+#[derive(Debug, PartialEq, Eq)]
+enum Where {
+    /// In the program's own folder.
+    Here(PathBuf),
+    /// At the address the program carries.
+    There(PathBuf),
+    /// The program carries an address, and that folder cannot be reached: a copy taken onto a
+    /// PC on a network where the share is not to be had (the college's is closed, the PC is
+    /// elsewhere).
+    Unreachable(PathBuf),
+    /// A copy of the root program that carries no address: an install whose write did not take
+    /// ([`address`]). It would look for the club in its own folder, and find none.
+    None,
+}
+
+fn root_of(exe: &Path) -> Where {
     let beside = exe.parent().map(PathBuf::from).unwrap_or_default();
     if beside.join("app").join("current.txt").is_file() {
-        return (machine::unmapped(&beside), None);
+        return Where::Here(machine::unmapped(&beside));
     }
     match address() {
-        Some(root) if root.join(CLUB_FILE).is_file() => (machine::unmapped(&root), None),
-        elsewhere => (beside, elsewhere),
+        Some(root) if root.join(CLUB_FILE).is_file() => Where::There(machine::unmapped(&root)),
+        Some(address) => Where::Unreachable(address),
+        None => Where::None,
     }
 }
 
@@ -175,47 +207,6 @@ fn units_in(slot: &[u8]) -> Option<Vec<u16>> {
             .map(|unit| u16::from_le_bytes(*unit))
             .collect(),
     )
-}
-
-/// Whether two programs' files carry the same club folder's address: the program of the PC's
-/// common desktop is up to date when it carries the address of the one just opened. Files that
-/// carry none are never of a same club.
-fn same_club(this: &[u8], that: &[u8]) -> bool {
-    match (carried(this), carried(that)) {
-        (Some(one), Some(other)) => one == other,
-        _ => false,
-    }
-}
-
-/// The place of a program's file, when it carries a club folder's address.
-fn carried(program: &[u8]) -> Option<&[u8]> {
-    let slot = program.get(place_in(program)?..)?.get(..ADDRESS.len())?;
-    units_in(slot).map(|_| slot)
-}
-
-/// Where the place starts in a program's file, when it has one: whole ([`is_place`]). The mark
-/// alone is not enough: the file holds it twice, as the constant it compares the place with,
-/// right beside the place.
-fn place_in(program: &[u8]) -> Option<usize> {
-    program.windows(ADDRESS.len()).position(is_place)
-}
-
-/// Whether `bytes` are the place as this program's file holds it: the mark, then a length and an
-/// address, then only what was never written. In a file nobody wrote in, the length itself is
-/// what the build holds, `0xFF`.
-fn is_place(bytes: &[u8]) -> bool {
-    if bytes[..MARK.len()] != MARK {
-        return false;
-    }
-    let length = u16::from_le_bytes([bytes[MARK.len()], bytes[MARK.len() + 1]]) as usize;
-    let unwritten = if length <= ADDRESS_UNITS {
-        MARK.len() + 2 + 2 * length
-    } else {
-        MARK.len()
-    };
-    bytes[unwritten..ADDRESS.len()]
-        .iter()
-        .all(|byte| *byte == 0xFF)
 }
 
 /// Sets this PC up for the club when someone who can is at the keyboard ([`to_ask`]). A refusal
@@ -328,7 +319,10 @@ fn set_up(exe: &Path, asked: &Asked) -> i32 {
     if !dry && !machine::elevated() {
         return give_up(Message::NotAdministrator, &[]);
     }
-    let (root, _) = root_of(exe);
+    let root = match root_of(exe) {
+        Where::Here(root) | Where::There(root) | Where::Unreachable(root) => root,
+        Where::None => exe.parent().map(PathBuf::from).unwrap_or_default(),
+    };
     let club = std::fs::read_to_string(root.join(CLUB_FILE)).unwrap_or_default();
     let (first, last) = asked.ports.unwrap_or_else(|| ports(&club));
     for (name, program) in stopping(&asked.programs, &root) {
@@ -358,6 +352,12 @@ fn set_up(exe: &Path, asked: &Asked) -> i32 {
     let Some(desktop) = machine::desktop_program() else {
         return give_up(Message::NoFolder, &[]);
     };
+    // A copy that carries no address looks for the club in its own folder, and opens nothing:
+    // it is never put on a desktop. The root program is mended first (the installer, or the
+    // launcher opened by the supervisor), and this program is asked again.
+    if address().is_none() {
+        return give_up(Message::Unaddressed, &[&exe.display()]);
+    }
     if dry {
         println!("{} -> {}", exe.display(), desktop.display());
         return 0;
@@ -566,8 +566,8 @@ impl Version {
 }
 
 fn read_version(path: &Path) -> Result<Version, String> {
-    let text =
-        std::fs::read_to_string(path).map_err(|_| say(Message::NoCurrent, &[&path.display()]))?;
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| say(Message::NoCurrent, &[&path.display(), &e.to_string()]))?;
     let name = text.trim();
     let plain = !name.is_empty()
         && name.len() <= 64
@@ -642,6 +642,10 @@ enum Message {
     Start,
     Exited,
     Unreachable,
+    /// A copy of the root program that carries no address.
+    NoAddress,
+    /// The program cannot be put on the desktop: it carries no address.
+    Unaddressed,
     /// Whether to set this PC up: once, with Windows asking the administrator to confirm.
     Ask,
     Declined,
@@ -662,10 +666,11 @@ impl Message {
                 "Horizon Club: cannot find this executable ({0}).",
             ),
             // What a supervisor who opened this program before installing needs to read: the
-            // installer makes the folder; a student shows the line to the supervisor.
+            // installer makes the folder; a student shows the line to the supervisor. Why the
+            // file could not be read is said: missing, or closed to this session.
             NoCurrent => (
-                "Horizon Club n'est pas installé dans ce dossier ({0} est introuvable). Le responsable du club doit ouvrir HorizonClubSetup.exe une seule fois, dans le dossier du club.",
-                "Horizon Club is not installed in this folder ({0} was not found). The club's supervisor has to open HorizonClubSetup.exe once, in the club's folder.",
+                "Horizon Club n'est pas installé dans ce dossier ({0} : {1}). Le responsable du club doit ouvrir HorizonClubSetup.exe une seule fois, dans le dossier du club.",
+                "Horizon Club is not installed in this folder ({0}: {1}). The club's supervisor has to open HorizonClubSetup.exe once, in the club's folder.",
             ),
             BadCurrent => (
                 "Horizon Club : {0} ne donne pas une version valide. Préviens le responsable du club.",
@@ -692,6 +697,15 @@ impl Message {
             Unreachable => (
                 "Horizon Club ne trouve pas le dossier du club ({0}). Cet ordinateur est-il sur le réseau du collège ?",
                 "Horizon Club cannot find the club's folder ({0}). Is this computer on the college's network?",
+            ),
+            // A copy of the root program taken onto a PC, from an install whose address did not take.
+            NoAddress => (
+                "Horizon Club ne trouve pas le dossier du club : cette copie du programme ({0}) n'en porte pas l'adresse. Le responsable du club doit ouvrir HorizonClubSetup.exe une fois dans le dossier du club, puis, dans ce dossier, ouvrir HorizonClub.exe une fois avec son compte administrateur.",
+                "Horizon Club cannot find the club's folder: this copy of the program ({0}) does not carry its address. The club's supervisor has to open HorizonClubSetup.exe once, in the club's folder, then open HorizonClub.exe in that folder once with the administrator's account.",
+            ),
+            Unaddressed => (
+                "Horizon Club n'a pas pu poser le programme sur le bureau de tous les comptes : celui du dossier du club ({0}) ne porte pas l'adresse de ce dossier. Le responsable du club doit rouvrir HorizonClubSetup.exe une fois, dans le dossier du club.",
+                "Horizon Club could not put the program on the desktop every account sees: the one in the club's folder ({0}) does not carry that folder's address. The club's supervisor has to open HorizonClubSetup.exe once more, in the club's folder.",
             ),
             Ask => (
                 "Horizon Club doit régler ce poste une seule fois : laisser entrer les serveurs hébergés par les élèves, et poser le programme sur le bureau de tous les comptes.\n\nWindows demandera une confirmation.\n\nContinuer ?",
@@ -783,33 +797,35 @@ mod tests {
         assert!(place()[MARK.len()..].iter().all(|byte| *byte == 0xFF));
     }
 
-    /// The program of a PC's common desktop is up to date when it carries the address of the one
-    /// opened: a program's own file, as this build's does, has the mark twice.
+    /// Where the club is found for a program: nowhere when it carries no address, and what is
+    /// said then names the copy and what mends it, in both languages.
     #[test]
-    fn two_programs_of_the_same_club_are_told_apart_by_the_address_they_carry() {
-        let mut file = b"MZ the program, with the place in it. ".to_vec();
-        file.extend_from_slice(&MARK);
-        file.extend_from_slice(&place());
-        file.extend_from_slice(b" And the rest of the program.");
-        assert_eq!(
-            place_in(&file),
-            Some(38 + MARK.len()),
-            "the place, not the bare mark"
+    fn a_copy_without_an_address_is_said_to_be_one() {
+        assert_eq!(address_in(&place()), None);
+        let said = say(
+            Message::NoAddress,
+            &[&r"C:\Users\Public\Desktop\HorizonClub.exe"],
         );
-        for address in [r"\\serveur\Horizon", r"\\autre\Club"] {
-            let mut one = file.clone();
-            let at = place_in(&one).unwrap();
-            one[at..at + ADDRESS.len()].copy_from_slice(&written(address));
-            assert!(same_club(&one, &one), "the same file");
-            let mut other = file.clone();
-            let at = place_in(&other).unwrap();
-            other[at..at + ADDRESS.len()].copy_from_slice(&written(address));
-            assert!(same_club(&one, &other), "{address}");
-            assert!(!same_club(&one, &file), "a file nobody wrote in");
-            assert!(!same_club(&file, &file), "neither carries an address");
+        assert!(said.contains(r"Public\Desktop\HorizonClub.exe"), "{said}");
+        assert!(said.contains("HorizonClub.exe"), "{said}");
+        for message in [Message::NoAddress, Message::Unaddressed, Message::NoCurrent] {
+            for said in [message.text().0, message.text().1] {
+                assert!(said.contains("HorizonClubSetup.exe"), "{said}");
+            }
         }
-        assert!(!same_club(&file, &written(r"\\serveur\Horizon")));
-        assert!(!same_club(&file, b"MZ another program"));
+        // Why the file could not be read is part of what is said.
+        let said = say(
+            Message::NoCurrent,
+            &[&r"\\serveur\app\current.txt", &"refusé"],
+        );
+        assert!(
+            said.contains(if french_ui() {
+                r"\\serveur\app\current.txt : refusé"
+            } else {
+                r"\\serveur\app\current.txt: refusé"
+            }),
+            "{said}"
+        );
     }
 
     /// A PC is asked to be set up when an administrator opens the program and the PC is not set
@@ -1309,8 +1325,9 @@ mod machine {
     }
 
     /// Whether this PC was set up for the club as it stands, and still holds what it was given:
-    /// the set-up noted as this program notes it, and the program of the common desktop this one's
-    /// own (the copy of it that was put there, or one of the same club).
+    /// the set-up noted as this program notes it, and on the common desktop this program's own
+    /// file, byte for byte. A copy of an older program is not it: the PC is asked again, and the
+    /// copy replaced (a program that came without its icon leaves one with it).
     pub fn done(exe: &Path) -> bool {
         let Some(program) = desktop_program() else {
             return false;
@@ -1320,7 +1337,7 @@ mod machine {
             .is_some_and(|noted| noted == NOTE)
             && read(exe)
                 .zip(read(&program))
-                .is_some_and(|(one, other)| same_club(&one, &other))
+                .is_some_and(|(one, other)| one == other)
     }
 
     fn read(program: &Path) -> Option<Vec<u8>> {

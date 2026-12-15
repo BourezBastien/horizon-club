@@ -239,19 +239,30 @@ fn install_into(
         }
     }
     // The root program carries the folder's address: a copy of it, taken onto a PC's desktop,
-    // starts the club from there.
+    // starts the club from there. A copy of a program that carries none opens nothing, so what
+    // was written is read back from the file, and it is said in red when it is not there.
     let root_program = folder.join(update::BOOTSTRAP);
-    match address::write_into(&root_program, folder) {
+    let addressed = address::write_again(&root_program, folder);
+    let file = root_program.display().to_string();
+    match &addressed {
         Ok(()) => say!(
             Level::Done,
             "{}",
             trf(
                 "{file} carries the club folder's address: copied onto a PC, it starts the club \
                  from there.",
-                &[("file", &root_program.display().to_string())]
+                &[("file", &file)]
             )
         ),
-        Err(why) => say!(Level::Warn, "{why}"),
+        Err(why) => say!(
+            Level::Error,
+            "{}",
+            trf(
+                "{file} carries no address for the club's folder ({why}): a copy of it, on a PC's \
+                 desktop, would start nothing. Open this program again when nobody is playing.",
+                &[("file", &file), ("why", why)]
+            )
+        ),
     }
     if share::on_a_share(folder) {
         // Students read the club's folder and write in online\, where their hosted servers are
@@ -285,7 +296,7 @@ fn install_into(
     // The last word: a band across the window, green when all is in place, then what is left to
     // do on each PC: the root program there sets the PC up when an administrator opens it. Its
     // path has a line of its own, so that the sentence before it is never pushed off the window.
-    let (how, mut band) = game.band(&release.version);
+    let (how, mut band) = ended(&game, addressed.is_ok(), &release.version);
     band.push(
         tr(
             "On each PC of the room, copy this file onto the desktop and open it once with your \
@@ -299,7 +310,32 @@ fn install_into(
     if !yes {
         wait_for_enter();
     }
-    Ok(0)
+    // A root program without its address is an install that did not finish: a copy of it, on a
+    // PC's desktop, starts nothing.
+    Ok(if addressed.is_ok() { 0 } else { 1 })
+}
+
+/// How the install ended: the game's band ([`Game::band`]), and never green while the root
+/// program carries no address: said there, and what to do.
+fn ended(game: &Game, addressed: bool, version: &str) -> (out::Banner, Vec<String>) {
+    let (how, mut lines) = game.band(version);
+    if !addressed {
+        lines.push(
+            tr(
+                "HorizonClub.exe carries no address for the club's folder: the copy of it on a \
+                 PC's desktop would start nothing. Open this program again when nobody is playing.",
+            )
+            .to_string(),
+        );
+    }
+    (
+        if addressed || how != out::Banner::Good {
+            how
+        } else {
+            out::Banner::Attention
+        },
+        lines,
+    )
 }
 
 /// Set in the tool an older installer handed over to ([`hand_over`]): it does not hand over in
@@ -644,5 +680,22 @@ mod tests {
                 lines[1].contains("Open this program") || lines[1].contains("Open the installer")
             );
         }
+    }
+
+    /// The band is never green while the root program carries no address: what it costs on the
+    /// PCs is said, and what to do.
+    #[test]
+    fn the_band_is_not_green_while_the_root_program_carries_no_address() {
+        let (how, lines) = ended(&Game::There("club-14-3567692".into()), true, "0.6.3");
+        assert_eq!(how, out::Banner::Good);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        let (how, lines) = ended(&Game::There("club-14-3567692".into()), false, "0.6.3");
+        assert_eq!(how, out::Banner::Attention);
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(lines[1].contains("Open this program again"), "{lines:?}");
+        // A band that was not green stays the one it was, the address said after.
+        let (how, lines) = ended(&Game::Later, false, "0.6.3");
+        assert_eq!(how, out::Banner::Attention);
+        assert_eq!(lines.len(), 3, "{lines:?}");
     }
 }

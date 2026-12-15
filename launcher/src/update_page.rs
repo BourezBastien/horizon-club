@@ -4,6 +4,7 @@
 //! student's session reads the share only: it asks the Internet for nothing, and is asked
 //! nothing.
 use super::*;
+use horizon_launcher::address;
 use horizon_launcher::club;
 use horizon_launcher::update::{self, Release};
 use std::process::Stdio;
@@ -38,10 +39,14 @@ impl Update {
     /// Looks for a newer release than the one running, once, on a thread. A session that may not
     /// write in the share's `app\` (a student's) looks for nothing; nor does a launcher started
     /// away from the club's folder. Nothing found, or no network: the window says nothing.
+    /// The root program's address is made again first, when an install's write did not take
+    /// ([`address::repair`]): this is the only session that may write in the folder.
     pub(super) fn begin(&self, root: &std::path::Path) {
         if root.as_os_str().is_empty() || !update::may_update(root) {
             return;
         }
+        let root = root.to_path_buf();
+        std::thread::spawn(move || address::repair(&root));
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             if let Ok(Some(release)) = update::check(horizon_launcher::backend::VERSION) {

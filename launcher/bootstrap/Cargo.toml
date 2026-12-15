@@ -13,6 +13,10 @@ description = "Horizon Club's stable entry point: starts the launcher's current 
 name = "HorizonClub"
 path = "src/main.rs"
 
+[build-dependencies]
+# Puts Horizon's icon in the program (build.rs), as the launcher's build does.
+winresource = "0.1"
+
 [profile.release]
 opt-level = "s"
 strip = true

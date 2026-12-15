@@ -5,6 +5,10 @@
 //!
 //! The place is part of the file: a root program that carries an address is no longer, byte for
 //! byte, the file the release's list of hashes names. [`reset`] gives that file back.
+//!
+//! A root program without its address looks fine on the share, and the copies taken from it onto
+//! the PCs' desktops open nothing: so nothing here takes a write for granted ([`write_again`]
+//! reads it back), and the launcher makes the address again when it is missing ([`repair`]).
 use crate::i18n::{tr, trf};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -15,6 +19,9 @@ pub const MARK: [u8; 16] = *b"HorizonClub:root";
 pub const UNITS: usize = 1024;
 /// The place's length: the mark, the address's length in units, the address.
 pub const LENGTH: usize = MARK.len() + 2 + 2 * UNITS;
+/// How many times the address is written before it is said not to be ([`write_again`]), a second
+/// apart: what holds the file lets go, or holds it for good.
+const TRIES: usize = 10;
 
 /// The address a program's file carries, when the installer wrote one.
 pub fn carried(program: &[u8]) -> Option<PathBuf> {
@@ -32,6 +39,12 @@ pub fn carried(program: &[u8]) -> Option<PathBuf> {
     Some(PathBuf::from(String::from_utf16_lossy(&units)))
 }
 
+/// Whether `program` carries `folder`'s address, as Windows spells either: whatever the case,
+/// whichever the slash.
+pub fn carries(program: &[u8], folder: &Path) -> bool {
+    carried(program).is_some_and(|there| same_folder(&there, folder))
+}
+
 /// The program with its place as the bootstrap's bytes hold it: the file the release's list of
 /// hashes names, whoever wrote an address in. None when the program has no place, or has two.
 pub fn reset(program: &[u8]) -> Option<Vec<u8>> {
@@ -46,7 +59,129 @@ pub fn reset(program: &[u8]) -> Option<Vec<u8>> {
 /// (not Horizon Club's root program), or with more than one, is left as it is, and that is the
 /// error.
 pub fn write_into(path: &Path, folder: &Path) -> Result<(), String> {
-    let mut program = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let ready = checked(path, folder)?;
+    write(path, &ready)
+}
+
+/// Makes sure the program's file at `path` carries `folder`'s address, and leaves the file
+/// alone when it does. A file that cannot be replaced just now is asked again, [`TRIES`] times:
+/// the share holds it a moment, or an antivirus scans a program just put in place. What counts
+/// is what is read back from the file, never what a write said. Why it could not be, when it
+/// could not.
+pub fn write_again(path: &Path, folder: &Path) -> Result<(), String> {
+    let ready = checked(path, folder)?;
+    if carries(&ready.program, folder) {
+        return Ok(());
+    }
+    let mut why = None;
+    for attempt in 0..TRIES {
+        if attempt > 0 {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+        let _ = write(path, &ready).map_err(|said| why = Some(said));
+        if fs::read(path).is_ok_and(|program| carries(&program, folder)) {
+            return Ok(());
+        }
+    }
+    Err(why.unwrap_or_else(|| {
+        trf(
+            "{file} does not carry the club folder's address, though it was written there {times} \
+             times.",
+            &[
+                ("file", &path.display().to_string()),
+                ("times", &TRIES.to_string()),
+            ],
+        )
+    }))
+}
+
+/// The club's folder by the name every PC reaches it by. A mapped drive's letter stands for a
+/// share that only the PC where it is mapped knows: the share's own name replaces it
+/// (`Z:\Horizon` becomes `\\serveur\partage\Horizon`). A path that names no mapped drive, a
+/// share's own name or a folder of this computer, stays as it is.
+pub fn every_pc(folder: &Path) -> PathBuf {
+    #[cfg(windows)]
+    if let Some(share) = share_of(folder) {
+        return share;
+    }
+    folder.to_path_buf()
+}
+
+/// Whether the folder is on a share: its path names the computer that holds it (`\\serveur\…`).
+pub fn on_a_share(folder: &Path) -> bool {
+    folder.as_os_str().to_string_lossy().starts_with(r"\\")
+}
+
+/// Makes sure the root program of the club at `root` carries the club's address, by the name
+/// every PC reaches the folder by ([`every_pc`]). For a session that may write in the club's
+/// folder: an install whose write did not take is mended at the launcher's next start, and
+/// nothing else says it was missing. What cannot be written now is left for the next time.
+pub fn repair(root: &Path) {
+    let path = root.join(crate::update::BOOTSTRAP);
+    let folder = every_pc(root);
+    if fs::read(&path).is_ok_and(|program| carries(&program, &folder)) {
+        return;
+    }
+    let _ = write_again(&path, &folder);
+}
+
+/// The share a mapped drive's letter stands for, with the rest of the path under it.
+#[cfg(windows)]
+fn share_of(folder: &Path) -> Option<PathBuf> {
+    use windows_sys::Win32::NetworkManagement::WNet::WNetGetConnectionW;
+    let text = folder.as_os_str().to_str()?;
+    let bytes = text.as_bytes();
+    if bytes.len() < 2 || !bytes[0].is_ascii_alphabetic() || bytes[1] != b':' {
+        return None;
+    }
+    let drive: Vec<u16> = text[..2].encode_utf16().chain(Some(0)).collect();
+    let mut target = vec![0u16; 1024];
+    let mut length = target.len() as u32;
+    // SAFETY: `drive` ends with a null character, and `target` holds `length` units.
+    let code = unsafe { WNetGetConnectionW(drive.as_ptr(), target.as_mut_ptr(), &mut length) };
+    // Only a letter mapped now (NO_ERROR) names a share: one mapped once and gone does not.
+    if code != 0 {
+        return None;
+    }
+    let end = target
+        .iter()
+        .position(|unit| *unit == 0)
+        .unwrap_or(target.len());
+    Some(under(
+        &String::from_utf16_lossy(&target[..end]),
+        text.get(3..).unwrap_or_default(),
+    ))
+}
+
+/// What is under a share: the share's name, which may end in a separator, then the rest.
+#[cfg(windows)]
+fn under(share: &str, rest: &str) -> PathBuf {
+    PathBuf::from(share.trim_end_matches(['\\', '/'])).join(rest)
+}
+
+/// Whether two paths name the same folder: the same letters whatever their case, the same
+/// separators, the same slash at the end or none.
+fn same_folder(one: &Path, other: &Path) -> bool {
+    fn plain(path: &Path) -> String {
+        path.to_string_lossy()
+            .replace('/', "\\")
+            .trim_end_matches('\\')
+            .to_lowercase()
+    }
+    plain(one) == plain(other)
+}
+
+/// A program ready to receive an address: its bytes, where the place is, and the address.
+struct Ready {
+    program: Vec<u8>,
+    at: usize,
+    units: Vec<u16>,
+}
+
+/// What no waiting mends, said before anything is written: whether the program has one place for
+/// the address ([`place`]), and whether the address fits in it.
+fn checked(path: &Path, folder: &Path) -> Result<Ready, String> {
+    let program = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let at = place(&program)?;
     let units: Vec<u16> = folder
         .as_os_str()
@@ -63,7 +198,14 @@ pub fn write_into(path: &Path, folder: &Path) -> Result<(), String> {
             ],
         ));
     }
-    program[at..at + LENGTH].copy_from_slice(&encoded(&units));
+    Ok(Ready { program, at, units })
+}
+
+/// Replaces the program's file by the same program carrying the address: written beside itself,
+/// then renamed over itself.
+fn write(path: &Path, ready: &Ready) -> Result<(), String> {
+    let mut program = ready.program.clone();
+    program[ready.at..ready.at + LENGTH].copy_from_slice(&encoded(&ready.units));
     let part = path.with_extension("part");
     fs::write(&part, &program).map_err(|e| format!("{}: {e}", part.display()))?;
     fs::rename(&part, path).map_err(|e| {
@@ -199,5 +341,141 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), program());
         // No file there at all.
         assert!(write_into(&root.path().join("elsewhere.exe"), share).is_err());
+    }
+
+    /// The address is counted as written when the file carries it, whatever the case the folder
+    /// is spelled in and however long since it was written: a file that carries it is left
+    /// alone, and one that carries none or another gets it. What no waiting mends is said at
+    /// once, without the tries.
+    #[test]
+    fn a_program_is_asked_again_until_the_file_carries_the_address() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join(BOOTSTRAP);
+        let share = Path::new(r"\\serveur\Horizon");
+        fs::write(&path, program()).unwrap();
+        write_again(&path, share).unwrap();
+        let written = fs::read(&path).unwrap();
+        assert!(carries(&written, share));
+        assert!(carries(&written, Path::new(r"\\SERVEUR\Horizon")));
+        assert!(!carries(&written, Path::new(r"\\autre\Horizon")));
+        // Carrying it already: nothing is written, and no second is waited.
+        let before = fs::metadata(&path).unwrap().modified().unwrap();
+        let began = std::time::Instant::now();
+        write_again(&path, Path::new(r"\\serveur\HORIZON\")).unwrap();
+        assert!(began.elapsed() < std::time::Duration::from_millis(500));
+        assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), before);
+        assert!(carries(&fs::read(&path).unwrap(), share));
+        // Another address, then none: both are written over.
+        write_again(&path, Path::new(r"\\autre\Club")).unwrap();
+        assert!(carries(
+            &fs::read(&path).unwrap(),
+            Path::new(r"\\autre\Club")
+        ));
+        fs::write(&path, program()).unwrap();
+        write_again(&path, share).unwrap();
+        assert!(carries(&fs::read(&path).unwrap(), share));
+        // What no waiting mends: said at once, and the file as it was.
+        let began = std::time::Instant::now();
+        fs::write(&path, b"MZ another program").unwrap();
+        assert!(write_again(&path, share).unwrap_err().contains("no place"));
+        assert!(began.elapsed() < std::time::Duration::from_secs(5));
+        assert_eq!(fs::read(&path).unwrap(), b"MZ another program");
+    }
+
+    /// For real, on Windows: a program another holds (as a share or an antivirus does while it
+    /// scans a file just put in place) cannot be replaced, and the write that fails is the one
+    /// that left the root program without its address. It is asked again until the file can be
+    /// had, and then it carries the address.
+    #[test]
+    #[cfg(windows)]
+    fn a_file_held_a_moment_is_written_once_it_is_let_go() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join(BOOTSTRAP);
+        fs::write(&path, program()).unwrap();
+        let share = Path::new(r"\\serveur\Horizon");
+        // Held with no sharing but reading: whoever would replace it is refused.
+        let (held, wait_held) = std::sync::mpsc::channel();
+        let (let_go, wait_go) = std::sync::mpsc::channel();
+        let held_path = path.clone();
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                let held_by = fs::OpenOptions::new()
+                    .read(true)
+                    .share_mode(1)
+                    .open(&held_path)
+                    .unwrap();
+                let _ = held.send(());
+                std::thread::sleep(std::time::Duration::from_millis(1500));
+                drop(held_by);
+                let _ = let_go.send(());
+            });
+            wait_held.recv().unwrap();
+            assert!(
+                write_into(&path, share).is_err(),
+                "it was replaced while held"
+            );
+            assert_eq!(fs::read(&path).unwrap(), program());
+            write_again(&path, share).unwrap();
+            wait_go.recv().unwrap();
+        });
+        assert!(carries(&fs::read(&path).unwrap(), share));
+    }
+
+    /// The launcher mends a root program that carries no address, by the name every PC reaches
+    /// the folder by, and leaves one that carries it alone.
+    #[test]
+    fn the_root_program_gets_its_address_back() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join(BOOTSTRAP);
+        fs::write(&path, program()).unwrap();
+        repair(root.path());
+        assert!(carries(&fs::read(&path).unwrap(), root.path()));
+        let written = fs::read(&path).unwrap();
+        repair(root.path());
+        assert_eq!(fs::read(&path).unwrap(), written, "written again");
+        // Another folder's address is replaced by this folder's.
+        write_into(&path, Path::new(r"\\autre\Club")).unwrap();
+        repair(root.path());
+        assert!(carries(&fs::read(&path).unwrap(), root.path()));
+        // No root program there: nothing is made.
+        repair(&root.path().join("nowhere"));
+        assert!(!root.path().join("nowhere").join(BOOTSTRAP).exists());
+    }
+
+    /// A share's own name and a folder of this computer stay as they are: only a mapped drive's
+    /// letter is replaced.
+    #[test]
+    fn a_share_s_own_name_and_a_local_folder_stay_as_they_are() {
+        for folder in [
+            r"\\serveur\Horizon",
+            r"\\file-server.college.edu\clubs\minecraft\Horizon",
+            // The system drive is a drive of this computer, never a share's.
+            r"C:\Windows",
+        ] {
+            assert_eq!(every_pc(Path::new(folder)), PathBuf::from(folder));
+        }
+    }
+
+    /// Only a path that names a computer is on a share.
+    #[test]
+    fn only_a_path_that_names_a_computer_is_on_a_share() {
+        assert!(on_a_share(Path::new(r"\\serveur\Horizon")));
+        assert!(!on_a_share(Path::new(r"Z:\Horizon")));
+        assert!(!on_a_share(Path::new(r"C:\Horizon")));
+    }
+
+    /// The rest of a path lies under the share's name, whether the name ends in a separator.
+    #[test]
+    #[cfg(windows)]
+    fn the_rest_of_a_path_lies_under_the_share_s_name() {
+        assert_eq!(
+            under(r"\\serveur\partage", r"Horizon\app"),
+            PathBuf::from(r"\\serveur\partage\Horizon\app")
+        );
+        assert_eq!(
+            under(r"\\serveur\partage\", ""),
+            PathBuf::from(r"\\serveur\partage")
+        );
     }
 }

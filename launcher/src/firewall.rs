@@ -10,6 +10,10 @@
 //! ([`crate::firewall_rules`]: every account may read them), and when the others still cannot
 //! enter, whoever is at the keyboard is asked again, with the administrator's rights Windows
 //! asks them to confirm. The question comes back each time, until it is answered yes.
+//!
+//! The same program puts the club's root program on the desktop every account of the PC sees,
+//! with its address and its icon. Before a server starts, that copy is looked for too
+//! ([`desktop_holds`]): missing, or not the club's, and the same question is asked again.
 
 #[cfg(any(windows, test))]
 use crate::firewall_rules::Rule;
@@ -86,10 +90,67 @@ fn unmapped(_: &Path) -> Option<String> {
     None
 }
 
+/// Whether the desktop every account of a PC sees holds the club's program: the copy there
+/// (`copy`, when there is one) carries the address the root program (`root`) carries. Said when
+/// it does not: which of the two is wrong, and what mends it. A root program that carries no
+/// address is the installer's to mend, and no administrator's.
+#[cfg(any(windows, test))]
+fn desktop_holds(
+    root: &[u8],
+    copy: Option<&[u8]>,
+    root_file: &Path,
+    copy_file: &Path,
+) -> Result<(), String> {
+    use crate::address;
+    use crate::i18n::trf;
+    let Some(folder) = address::carried(root) else {
+        return Err(trf(
+            "{file} carries no address for the club's folder: a copy of it on a PC's desktop \
+             starts nothing. Open HorizonClubSetup.exe once more in the club's folder.",
+            &[("file", &root_file.display().to_string())],
+        ));
+    };
+    match copy {
+        Some(copy) if address::carries(copy, &folder) => Ok(()),
+        Some(_) => Err(trf(
+            "{file} is the program of another club: an administrator's yes puts this club's \
+             there. The question comes back each time a server starts.",
+            &[("file", &copy_file.display().to_string())],
+        )),
+        None => Err(trf(
+            "{file} is not on the desktop of every account of this PC yet: that takes an \
+             administrator's yes. The question comes back each time a server starts.",
+            &[("file", &copy_file.display().to_string())],
+        )),
+    }
+}
+
+/// What is still missing of a PC's set-up, once whoever was at the keyboard was asked: nothing
+/// (`None`) when the others can enter and the desktop of every account holds the club's program;
+/// else the sentences that say it, to stay on the page while the server runs, for a student to
+/// show an adult. `desktop` says which program is wrong, when one is ([`desktop_holds`]).
+#[cfg(any(windows, test))]
+fn still_missing(entered: bool, desktop: Result<(), String>) -> Option<String> {
+    let mut said = Vec::new();
+    if !entered {
+        said.push(
+            crate::i18n::tr(
+                "The firewall still keeps them out: the other students cannot join the servers \
+                 this PC hosts until an administrator says yes. The question comes back each \
+                 time a server starts.",
+            )
+            .to_owned(),
+        );
+    }
+    said.extend(desktop.err());
+    (!said.is_empty()).then(|| said.join(" "))
+}
+
 /// What asks, on Windows.
 #[cfg(windows)]
 mod windows {
     use super::judged;
+    use super::{desktop_holds, still_missing};
     use crate::firewall_rules;
     use crate::i18n::{tr, trf};
     use std::path::{Path, PathBuf};
@@ -106,64 +167,128 @@ mod windows {
         let Some((programs, ports)) = listeners(tag) else {
             return;
         };
-        match rules() {
-            Ok(rules) if judged(&rules, &programs, ports) => {
-                kept(None);
-                return;
+        // What the program that sets a PC up does, as it stands before anyone is asked: the
+        // others can enter, and the desktop of every account holds the club's program.
+        let read = rules();
+        let entered = || {
+            read.as_ref()
+                .is_ok_and(|rules| judged(rules, &programs, ports))
+        };
+        let desktop = on_desktop();
+        if entered() && desktop.is_ok() {
+            kept(None);
+            return;
+        }
+        if let Err(why) = &desktop {
+            line(why.clone());
+        }
+        if !entered() {
+            match &read {
+                Ok(_) => line(
+                    tr(
+                        "Windows' firewall keeps the other students out of the servers this PC \
+                         hosts. Whoever can open it is asked to.",
+                    )
+                    .to_owned(),
+                ),
+                // Nothing can say whether they can enter: said, and kept after. The desktop is
+                // seen to all the same.
+                Err(why) => line(
+                    trf(
+                        "The firewall of this PC could not be read ({error}): nothing can say \
+                         whether the other students can enter its servers.",
+                        &[("error", why)],
+                    )
+                    .to_owned(),
+                ),
             }
-            Ok(_) => line(
-                tr(
-                    "Windows' firewall keeps the other students out of the servers this PC \
-                     hosts. Whoever can open it is asked to.",
-                )
-                .to_owned(),
-            ),
-            Err(why) => {
-                // Nothing can say whether they can enter: said, and kept.
-                let said = trf(
-                    "The firewall of this PC could not be read ({error}): nothing can say \
-                     whether the other students can enter its servers.",
-                    &[("error", &why)],
-                );
-                line(said.clone());
-                kept(Some(said));
-                return;
-            }
+        }
+        if read.is_err() && desktop.is_ok() {
+            kept(still_missing(false, desktop));
+            return;
         }
         let asked = ask_administrator(&programs, ports);
         if let Err(why) = &asked {
             line(why.clone());
         }
-        let reached = || {
-            rules()
-                .ok()
-                .is_some_and(|rules| judged(&rules, &programs, ports))
-        };
         // Windows writes the rules it was given a moment after it took them: they are waited
         // for when the program ran, and read once when nothing did.
-        let open = match asked {
-            Err(_) => reached(),
+        let open = match &asked {
+            Err(_) => entered(),
             Ok(()) => (0..25).any(|_| {
-                let open = reached();
+                let open = rules().is_ok_and(|rules| judged(&rules, &programs, ports));
                 if !open {
                     std::thread::sleep(std::time::Duration::from_millis(200));
                 }
                 open
             }),
         };
-        if open {
-            line(tr("The firewall now lets the other students in.").to_owned());
-            kept(None);
-        } else {
-            let said = tr(
-                "The firewall still keeps them out: the other students cannot join the servers \
-                 this PC hosts until an administrator says yes. The question comes back each \
-                 time a server starts.",
-            )
-            .to_owned();
-            line(said.clone());
-            kept(Some(said));
+        // The desktop's program is read again when the program ran: what a write said is never
+        // taken for what the file holds.
+        let desktop = if asked.is_ok() { on_desktop() } else { desktop };
+        match still_missing(open, desktop) {
+            None => {
+                line(
+                    tr(
+                        "The firewall now lets the other students in, and the program is on the \
+                         desktop every account sees.",
+                    )
+                    .to_owned(),
+                );
+                kept(None);
+            }
+            Some(said) => {
+                line(said.clone());
+                kept(Some(said));
+            }
         }
+    }
+
+    /// Whether the desktop every account of this PC sees holds the club's program
+    /// ([`super::desktop_holds`]): its own root program's file against the copy.
+    fn on_desktop() -> Result<(), String> {
+        let at_root = crate::club::root().join(crate::update::BOOTSTRAP);
+        let mine = std::fs::read(&at_root).map_err(|error| {
+            trf(
+                "{file} cannot be read ({error}).",
+                &[
+                    ("file", &at_root.display().to_string()),
+                    ("error", &error.to_string()),
+                ],
+            )
+        })?;
+        let copy = desktop_folder()
+            .map(|desktop| desktop.join(crate::update::BOOTSTRAP))
+            .ok_or_else(|| {
+                tr(
+                    "Windows names no folder every account of this PC shares: the program cannot \
+                    be put on their desktop.",
+                )
+                .to_owned()
+            })?;
+        desktop_holds(&mine, std::fs::read(&copy).ok().as_deref(), &at_root, &copy)
+    }
+
+    /// The desktop every account of this PC sees.
+    fn desktop_folder() -> Option<PathBuf> {
+        use windows_sys::Win32::UI::Shell::{SHGetFolderPathW, CSIDL_COMMON_DESKTOPDIRECTORY};
+        let mut path = [0u16; 260];
+        // SAFETY: `path` has room for the 260 units a path takes here, and the window, the
+        // account and the flags are none.
+        let found = unsafe {
+            SHGetFolderPathW(
+                std::ptr::null_mut(),
+                CSIDL_COMMON_DESKTOPDIRECTORY as i32,
+                std::ptr::null_mut(),
+                0,
+                path.as_mut_ptr(),
+            )
+        };
+        let end = path
+            .iter()
+            .position(|unit| *unit == 0)
+            .unwrap_or(path.len());
+        (found == 0).then(|| PathBuf::from(String::from_utf16_lossy(&path[..end])))
     }
 
     /// The programs that listen for a hosted server of the build `tag`: its supervisor and the
@@ -343,6 +468,57 @@ mod tests {
     const CANCELLED: &str = "v2.33|Action=Block|Active=TRUE|Dir=In|Protocol=6|Profile=Private|\
         Profile=Public|App=\\\\serveur\\tice\\minecraft\\core\\club-13-1472d80\\horizon-server.exe|\
         Name=horizon-server.exe|Desc=horizon-server.exe|Defer=User|";
+
+    /// The desktop of every account holds the club's program when its copy carries the address
+    /// the root program carries. When it holds none, or another club's, that is said; and when
+    /// the root program itself carries no address, the installer is what is asked for, not an
+    /// administrator. What is still missing is said for each of the two, and for both.
+    #[test]
+    fn the_program_on_the_desktop_is_the_club_s_when_it_carries_what_the_root_program_carries() {
+        let root = tempfile::tempdir().unwrap();
+        let blank = || {
+            let mut bytes = b"MZ the program, with the place in it. ".to_vec();
+            bytes.extend_from_slice(&crate::address::MARK);
+            let mut slot = [0xFF; crate::address::LENGTH];
+            slot[..crate::address::MARK.len()].copy_from_slice(&crate::address::MARK);
+            bytes.extend_from_slice(&slot);
+            bytes
+        };
+        let addressed = |path: &Path, folder: &str| {
+            std::fs::write(path, blank()).unwrap();
+            crate::address::write_into(path, Path::new(folder)).unwrap();
+            std::fs::read(path).unwrap()
+        };
+        let (mine, copy) = (
+            root.path().join("HorizonClub.exe"),
+            root.path().join("desktop.exe"),
+        );
+        let there = addressed(&mine, r"\\serveur\Horizon");
+        // No copy there yet.
+        let said = desktop_holds(&there, None, &mine, &copy).unwrap_err();
+        assert!(said.contains("not on the desktop"), "{said}");
+        // The same address, whatever the case it is spelled in.
+        let same = addressed(&copy, r"\\SERVEUR\Horizon");
+        assert_eq!(desktop_holds(&there, Some(&same), &mine, &copy), Ok(()));
+        // Another club's program.
+        let other = addressed(&copy, r"\\autre\Club");
+        let said = desktop_holds(&there, Some(&other), &mine, &copy).unwrap_err();
+        assert!(said.contains("another club"), "{said}");
+        // The root program carries no address: no copy of it would open anything.
+        let said = desktop_holds(&blank(), Some(&there), &mine, &copy).unwrap_err();
+        assert!(said.contains("HorizonClubSetup.exe"), "{said}");
+
+        assert_eq!(still_missing(true, Ok(())), None);
+        assert!(still_missing(false, Ok(())).unwrap().contains("firewall"));
+        assert!(still_missing(true, Err("the desktop".into()))
+            .unwrap()
+            .contains("the desktop"));
+        let both = still_missing(false, Err("the desktop".into())).unwrap();
+        assert!(
+            both.contains("firewall") && both.contains("the desktop"),
+            "{both}"
+        );
+    }
 
     /// A server is shut while a rule stops one of its programs, however Windows spelled its
     /// path; the build's other programs are the club's too, and another build's are not.
