@@ -29,6 +29,7 @@ pub mod server_status;
 pub mod servers;
 pub mod sources;
 pub mod themes;
+pub mod totp;
 pub mod update;
 #[cfg(windows)]
 mod windows_runtime;
