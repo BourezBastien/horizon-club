@@ -223,9 +223,9 @@ pub fn player_name(
         .unwrap_or_default())
 }
 
-/// Who plays on this Windows session: their Minecraft name ([`player_name`]), the names of a
-/// club claimed as they are tried ([`claim`]); unless `shared` lists the session's login among
-/// those several students share, which play under no name at all.
+/// Who plays on this Windows session: their Minecraft name ([`player_name`]); unless `shared`
+/// lists the session's login among those several students share, which play under no name at
+/// all. In a club, the names other students claimed are taken ([`named_in`]).
 pub fn player(shared: &[String]) -> Result<String, IdentityError> {
     let login = login().ok_or(IdentityError::TooShort)?;
     if is_shared(&login, shared) {
@@ -234,49 +234,71 @@ pub fn player(shared: &[String]) -> Result<String, IdentityError> {
     if !crate::club::has_root() {
         return player_name(&login, &mut |_| None);
     }
-    let names = crate::club::online_dir().join(NAMES);
-    let former = former_name(&login)?;
-    player_name(&login, &mut |name| claim(&names, name, &former))
+    named_in(&crate::club::online_dir().join(NAMES), &login)
+}
+
+/// The Minecraft name of a Windows login in a club, whose claimed names are files in `names`:
+/// the first of its names ([`wanted`]) that no other student claimed there.
+fn named_in(names: &Path, login: &str) -> Result<String, IdentityError> {
+    let before = former_name(login).map(|name| player_id(&name))?;
+    player_name(login, &mut |name| taken(names, name, &before))
 }
 
 /// Where the names taken by the students of a club are kept, under the club's `online\`: a file
-/// for each, named after today's name, saying the one before.
+/// for each, named after today's name, saying the identifier the student had under their name
+/// of before. An identifier, and not that name: students read the club's folder, and no file
+/// there tells a family name.
 pub const NAMES: &str = "names";
 
-/// Whether `name` is this session's in the club's `names` folder: it is when the file says the
-/// name the session had before (`former`), or when nobody had it and the file is made now. It
-/// is another student's when a file is there that says something else. `None` when nothing can
-/// say: the folder cannot be made or written in, and the name is free then.
-fn claim(names: &Path, name: &str, former: &str) -> Option<bool> {
+/// Whether another student of the club has `name`: their file in the `names` folder is there and
+/// says an identifier of before other than this session's (`before`). Not taken when the file
+/// says this session's, or when nobody had the name and its file is made now. `None` when
+/// nothing can say: the folder cannot be made or written in, and the name is free then.
+fn taken(names: &Path, name: &str, before: &str) -> Option<bool> {
     let file = names.join(name);
     match fs::read(&file) {
-        Ok(there) => return Some(there == former.as_bytes()),
+        Ok(there) => return Some(there != before.as_bytes()),
         Err(e) if e.kind() != ErrorKind::NotFound => return None,
         Err(_) => (),
     }
     fs::create_dir_all(names).ok()?;
     match OpenOptions::new().write(true).create_new(true).open(&file) {
-        Ok(mut made) => made.write_all(former.as_bytes()).ok().map(|_| true),
+        Ok(mut made) => made.write_all(before.as_bytes()).ok().map(|_| false),
         // Claimed by another in the meantime.
-        Err(e) => (e.kind() == ErrorKind::AlreadyExists).then_some(false),
+        Err(e) => (e.kind() == ErrorKind::AlreadyExists).then_some(true),
     }
 }
 
-/// The club's names of today with those of before, as its `names` folder says them: `Marie`
-/// was `Dmarie`. Nothing when the club has none, or when a file says nothing.
-pub fn phone_book() -> Vec<(String, String)> {
+/// A player the club knows under a name other than the one of before: the identifier they had
+/// then ([`player_id`] of that name) and their name now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Renamed {
+    pub before: String,
+    pub today: String,
+}
+
+/// The club's players as its `names` folder knows them: `Marie` is whoever the identifier of
+/// `Dmarie` names. Nothing when the club has none, or when a file is not an identifier.
+pub fn phone_book() -> Vec<Renamed> {
+    book_in(&crate::club::online_dir().join(NAMES))
+}
+
+/// [`phone_book`] of the folder `names`.
+fn book_in(names: &Path) -> Vec<Renamed> {
     let mut book = Vec::new();
-    let names = crate::club::online_dir().join(NAMES);
-    for entry in fs::read_dir(&names).into_iter().flatten().flatten() {
-        let (Ok(name), Ok(former)) = (
+    for entry in fs::read_dir(names).into_iter().flatten().flatten() {
+        let (Ok(name), Ok(before)) = (
             entry.file_name().into_string(),
             fs::read_to_string(entry.path()),
         ) else {
             continue;
         };
-        let former = former.trim();
-        if !former.is_empty() && former != name {
-            book.push((former.to_owned(), name));
+        let before = before.trim();
+        if before.len() == 36 {
+            book.push(Renamed {
+                before: before.to_owned(),
+                today: name,
+            });
         }
     }
     book
@@ -302,16 +324,18 @@ pub fn player_id(name: &str) -> String {
 /// as `book` pairs them: their data (inventory, place, experience), their advancements and their
 /// statistics, each copied to today's file when the one of before is there and today's is not.
 /// The files of before stay. How many were carried.
-pub fn carry(world: &Path, book: &[(String, String)]) -> usize {
+pub fn carry(world: &Path, book: &[Renamed]) -> usize {
     let mut carried = 0;
-    for (former, name) in book {
-        let (before, today) = (player_id(former), player_id(name));
+    for player in book {
+        let today = player_id(&player.today);
         for (folder, file) in [
             ("playerdata", format!("{today}.dat")),
             ("advancements", format!("{today}.json")),
             ("stats", format!("{today}.json")),
         ] {
-            let from = world.join(folder).join(file.replace(&today, &before));
+            let from = world
+                .join(folder)
+                .join(file.replace(&today, &player.before));
             let to = world.join(folder).join(file);
             if from.is_file() && !to.exists() && fs::copy(&from, &to).is_ok() {
                 carried += 1;
@@ -323,13 +347,14 @@ pub fn carry(world: &Path, book: &[(String, String)]) -> usize {
 
 /// Carries the names in a list of players (the launcher's friends) from those of before to
 /// today's, as `book` pairs them. A player is kept once, at the first place they are named.
-pub fn carried_names(players: &[String], book: &[(String, String)]) -> Vec<String> {
+pub fn carried_names(players: &[String], book: &[Renamed]) -> Vec<String> {
     let mut today: Vec<String> = Vec::new();
     for player in players {
+        let before = player_id(player);
         let name = book
             .iter()
-            .find(|(had, _)| had == player)
-            .map_or(player.clone(), |(_, name)| name.clone());
+            .find(|known| known.before == before)
+            .map_or(player.clone(), |known| known.today.clone());
         if !today.contains(&name) {
             today.push(name);
         }
@@ -469,36 +494,76 @@ mod tests {
         assert_eq!(name, free("DUPONT.Jean Baptiste Xavier"));
     }
 
-    /// A name claimed is this session's while the file says what it was called before; another
-    /// session, with another name before, is told it is taken.
+    /// In a club, a student plays under the first of their names that no other student claimed:
+    /// a name is claimed by a file saying the student's identifier of before, and a student who
+    /// comes back keeps theirs. No file of the club tells a name of before.
     #[test]
-    fn a_name_claimed_belongs_to_the_session_whose_name_before_it_says() {
+    fn a_student_plays_under_the_first_name_the_club_leaves_free() {
         let names = tempfile::tempdir().unwrap();
-        assert_eq!(claim(names.path(), "Marie", "Dmarie"), Some(true));
+        let room = names.path();
+        assert_eq!(named_in(room, "dupont.marie").unwrap(), "Marie");
+        assert_eq!(named_in(room, "durand.marie").unwrap(), "Marie_D");
+        assert_eq!(named_in(room, "dupont.jean").unwrap(), "Jean");
+        // Back again: each keeps the name they claimed.
+        assert_eq!(named_in(room, "dupont.marie").unwrap(), "Marie");
+        assert_eq!(named_in(room, "durand.marie").unwrap(), "Marie_D");
+        // One file for each, saying an identifier and nothing else.
+        let mut said: Vec<(String, String)> = fs::read_dir(room)
+            .unwrap()
+            .map(|entry| entry.unwrap())
+            .map(|entry| {
+                (
+                    entry.file_name().into_string().unwrap(),
+                    fs::read_to_string(entry.path()).unwrap(),
+                )
+            })
+            .collect();
+        said.sort();
         assert_eq!(
-            fs::read_to_string(names.path().join("Marie")).unwrap(),
-            "Dmarie"
+            said,
+            [
+                ("Jean".to_owned(), player_id("Dupontjean")),
+                ("Marie".to_owned(), player_id("Dupontmarie")),
+                ("Marie_D".to_owned(), player_id("Durandmarie")),
+            ]
         );
-        assert_eq!(claim(names.path(), "Marie", "Dmarie"), Some(true));
-        assert_eq!(claim(names.path(), "Marie", "Mmarie"), Some(false));
-        assert_eq!(claim(names.path(), "Marie_M", "Mmarie"), Some(true));
-        // A file that says nothing is nobody's, and stays.
-        fs::write(names.path().join("Jean"), "").unwrap();
-        assert_eq!(claim(names.path(), "Jean", "Jdupont"), Some(false));
+        let mut book = book_in(room);
+        book.sort_by(|one, other| one.today.cmp(&other.today));
+        assert_eq!(
+            book,
+            renamed(&[
+                ("Dupontjean", "Jean"),
+                ("Dupontmarie", "Marie"),
+                ("Durandmarie", "Marie_D")
+            ]),
+            "the club's book of names"
+        );
+        // A file that says nothing is nobody's, stays taken, and is in no book.
+        fs::write(room.join("Paul"), "").unwrap();
+        assert_eq!(named_in(room, "dupont.paul").unwrap(), "Paul_D");
+        assert_eq!(book_in(room).len(), 4, "Paul is not in it, Paul_D is");
         // Nothing can say of a folder that cannot be written in.
-        let shut = names.path().join("shut");
+        let shut = room.join("shut");
         fs::write(&shut, "a file, not a folder").unwrap();
-        assert_eq!(claim(&shut, "Marie", "Dmarie"), None);
+        assert_eq!(named_in(&shut, "dupont.paul").unwrap(), "Paul");
+    }
+
+    /// A book of names as tests write it: each player's identifier of before and their name.
+    fn renamed(pairs: &[(&str, &str)]) -> Vec<Renamed> {
+        pairs
+            .iter()
+            .map(|&(before, today)| Renamed {
+                before: player_id(before),
+                today: today.to_owned(),
+            })
+            .collect()
     }
 
     /// A friends list names the players as they are called today: one whose name came with the
     /// first names is carried, one who kept their name stays, and nobody is in it twice.
     #[test]
     fn a_friends_list_names_its_players_as_they_are_called_today() {
-        let book = [
-            ("Dmarie".to_owned(), "Marie".to_owned()),
-            ("Jdupont".to_owned(), "Jean".to_owned()),
-        ];
+        let book = renamed(&[("Dmarie", "Marie"), ("Jdupont", "Jean")]);
         let players = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
         assert_eq!(
             carried_names(&players(&["Jdupont", "Bob", "Dmarie"]), &book),
@@ -525,7 +590,7 @@ mod tests {
     fn what_a_player_had_under_their_name_of_before_is_carried_to_today_s() {
         let root = tempfile::tempdir().unwrap();
         let world = root.path().join("world");
-        let book = [("Dmarie".to_owned(), "Marie".to_owned())];
+        let book = renamed(&[("Dmarie", "Marie")]);
         assert_eq!(carry(&world, &book), 0, "a world that is not there");
         let (before, today) = (player_id("Dmarie"), player_id("Marie"));
         for (folder, from, text) in [

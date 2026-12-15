@@ -82,7 +82,9 @@ There are no accounts. The student's name comes from their Windows session:
 - when two students of the club have the same first name, the one whose launcher claimed it
   first keeps it, and the other adds the first letter of the family name, then one more
   (`Marie`, `Marie_D`, `Marie_Du`). The claims are files in `<root>\online\names\`, named after
-  today's name and holding the one before (`Dmarie`). A first name under three letters is never
+  today's name and holding the identifier the student had under their name of before (vanilla's
+  identifier of that name): students read the share, and no file of it tells a name of before.
+  A first name under three letters is never
   alone (`Li_D`); a name never passes 16 letters, and when every one is taken the last is kept;
 - any other login is folded as before: to ASCII (accents dropped), lower-cased, with only
   letters, digits and `_` kept and the first letter capitalised (`Dupont_Jean-Luc2` becomes

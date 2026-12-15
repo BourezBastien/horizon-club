@@ -320,10 +320,18 @@ fn install_into(
 fn ended(game: &Game, addressed: bool, version: &str) -> (out::Banner, Vec<String>) {
     let (how, mut lines) = game.band(version);
     if !addressed {
+        if how == out::Banner::Good {
+            // The game's band says the install went with no error: it did not.
+            lines[0] = trf(
+                "Horizon Club {version} is installed, but its root program carries no address.",
+                &[("version", version)],
+            )
+            .to_string();
+        }
         lines.push(
             tr(
-                "HorizonClub.exe carries no address for the club's folder: the copy of it on a \
-                 PC's desktop would start nothing. Open this program again when nobody is playing.",
+                "The copy of it on a PC's desktop would start nothing. Open this program again \
+                 when nobody is playing.",
             )
             .to_string(),
         );
@@ -692,6 +700,10 @@ mod tests {
         let (how, lines) = ended(&Game::There("club-14-3567692".into()), false, "0.6.3");
         assert_eq!(how, out::Banner::Attention);
         assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(
+            lines[0].contains("carries no address") && !lines[0].contains("with no error"),
+            "{lines:?}"
+        );
         assert!(lines[1].contains("Open this program again"), "{lines:?}");
         // A band that was not green stays the one it was, the address said after.
         let (how, lines) = ended(&Game::Later, false, "0.6.3");

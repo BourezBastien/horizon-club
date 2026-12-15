@@ -952,7 +952,7 @@ pub fn cap_operators(dir: &Path) -> bool {
 /// and in the list of those who may join, as `book` pairs them ([`crate::identity::phone_book`]):
 /// on a server another student made, they keep their place and their rights under their new
 /// name. An entry of before goes when today's is already there. Whether a file was written.
-pub fn carry_names(dir: &Path, book: &[(String, String)]) -> bool {
+pub fn carry_names(dir: &Path, book: &[crate::identity::Renamed]) -> bool {
     let mut written = false;
     for file in ["ops.json", "whitelist.json"] {
         let Some(list) = read_list(dir, file) else {
@@ -965,13 +965,16 @@ pub fn carry_names(dir: &Path, book: &[(String, String)]) -> bool {
         let mut kept = Vec::new();
         let mut changed = false;
         for mut entry in list {
-            let former = entry["name"].as_str().unwrap_or_default();
-            match book.iter().find(|(had, _)| had == former) {
+            let had = entry["name"]
+                .as_str()
+                .map(crate::identity::player_id)
+                .unwrap_or_default();
+            match book.iter().find(|known| known.before == had) {
                 None => kept.push(entry),
-                Some((_, name)) if today.iter().any(|there| there == name) => changed = true,
-                Some((_, name)) => {
-                    entry["name"] = Value::from(name.as_str());
-                    entry["uuid"] = Value::from(crate::identity::player_id(name));
+                Some(known) if today.iter().any(|there| there == &known.today) => changed = true,
+                Some(known) => {
+                    entry["name"] = Value::from(known.today.as_str());
+                    entry["uuid"] = Value::from(crate::identity::player_id(&known.today));
                     kept.push(entry);
                     changed = true;
                 }

@@ -162,6 +162,9 @@ fn host(name: &str) -> Result<(), String> {
         entry.name,
         alone(&tag, &entry.dir).unwrap_or(false)
     );
+    // What the window does before a server runs (`servers::prepare_run`): its operators are no
+    // more than the club lets a student be, and its players are known by today's names.
+    servers::prepare_run(&tag, &entry.dir);
     let port = servers::port_of(&entry.dir).ok_or("the server's port")?;
     // With `HORIZON_TEST_LOOPBACK=1` the server listens on this computer alone
     // (`servers::free_port`), and says so.

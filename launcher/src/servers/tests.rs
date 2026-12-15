@@ -97,10 +97,12 @@ fn an_operator_is_no_more_than_the_club_lets_a_student_be() {
 #[test]
 fn a_server_s_players_are_known_by_today_s_names() {
     let dir = scratch("names");
-    let book = [
-        ("Dmarie".to_owned(), "Marie".to_owned()),
-        ("Jdupont".to_owned(), "Jean".to_owned()),
-    ];
+    let book = [("Dmarie", "Marie"), ("Jdupont", "Jean")].map(|(before, today)| {
+        crate::identity::Renamed {
+            before: crate::identity::player_id(before),
+            today: today.to_owned(),
+        }
+    });
     assert!(!carry_names(&dir, &book), "no lists yet");
     fs::write(
         dir.join("ops.json"),
