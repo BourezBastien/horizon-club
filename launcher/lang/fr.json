@@ -542,5 +542,12 @@
   "The club is closed by its supervisor: nobody plays until it is opened again.": "Le club est fermé par son responsable : personne ne joue avant qu'il soit rouvert.",
   "This session is not allowed in the club anymore. See the club's supervisor.": "Cette session n'a plus sa place au club. Vois le responsable du club.",
   "The club is closed": "Le club est fermé",
-  "Not allowed in the club": "Plus de place au club"
+  "Not allowed in the club": "Plus de place au club",
+  "The club's administration is already set up.": "L'administration du club est déjà configurée.",
+  "The administration's file {file} cannot be read ({error}). Open this window from the supervisor's session.": "Le fichier {file} de l'administration ne peut pas être lu ({error}). Ouvre cette fenêtre depuis la session du responsable.",
+  "The administration's file {file} says nothing that can be read.": "Le fichier {file} de l'administration ne dit rien qui se lise.",
+  "The folder {folder} could not be closed to the students ({error}). On the file server, as an administrator, in the club's folder: icacls \"admin\\keys\" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)(F) *S-1-5-32-544:(OI)(CI)(F) *{owner}:(OI)(CI)(F). Then open this window again.": "Le dossier {folder} n'a pas pu être fermé aux élèves ({error}). Sur le serveur de fichiers, en tant qu'administrateur, dans le dossier du club : icacls \"admin\\keys\" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)(F) *S-1-5-32-544:(OI)(CI)(F) *{owner}:(OI)(CI)(F). Puis rouvre cette fenêtre.",
+  "The folder of the keys is closed to the students on Windows only.": "Le dossier des clés n'est fermé aux élèves que sous Windows.",
+  "these accounts may read it: {accounts}": "ces comptes peuvent le lire : {accounts}",
+  "This session's account could not be found.": "Le compte de cette session n'a pas été trouvé."
 }

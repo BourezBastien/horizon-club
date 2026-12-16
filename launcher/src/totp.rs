@@ -13,11 +13,16 @@ pub const ISSUER: &str = "Horizon Club";
 /// A secret's length: 160 bits, the most HMAC-SHA1 makes use of.
 pub const SECRET: usize = 20;
 
+/// `N` bytes from the operating system's random generator.
+pub fn drawn_bytes<const N: usize>() -> [u8; N] {
+    let mut bytes = [0u8; N];
+    getrandom::fill(&mut bytes).expect("OS random generator");
+    bytes
+}
+
 /// A new secret, from the operating system's random generator.
 pub fn new_secret() -> [u8; SECRET] {
-    let mut secret = [0u8; SECRET];
-    getrandom::fill(&mut secret).expect("OS random generator");
-    secret
+    drawn_bytes::<SECRET>()
 }
 
 /// Seconds since the epoch: the time a code is asked of.
@@ -50,9 +55,7 @@ pub fn accepts(secret: &[u8], said: &str, now: u64) -> bool {
 /// a master code.
 pub fn drawn() -> String {
     loop {
-        let mut bytes = [0u8; 4];
-        getrandom::fill(&mut bytes).expect("OS random generator");
-        let value = u32::from_be_bytes(bytes);
+        let value = u32::from_be_bytes(drawn_bytes::<4>());
         // 4294 whole millions fit in 32 bits; what is above would make the first codes a
         // little more likely.
         if value < 4_294 * 1_000_000 {
@@ -81,6 +84,59 @@ pub fn base32(bytes: &[u8]) -> String {
         }
     }
     said
+}
+
+/// A secret as [`base32`] wrote it, whatever its case, the spaces in it and the padding some
+/// write. `None` when a letter is not one of the thirty-two, or when the letters make no whole
+/// byte.
+pub fn unbase32(said: &str) -> Option<Vec<u8>> {
+    const ALPHABET: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+    let letters: Vec<u8> = said
+        .trim()
+        .trim_end_matches('=')
+        .bytes()
+        .filter(|b| !b.is_ascii_whitespace())
+        .map(|b| b.to_ascii_uppercase())
+        .collect();
+    let mut bytes = Vec::new();
+    for letters in letters.chunks(8) {
+        if matches!(letters.len(), 1 | 3 | 6) {
+            return None;
+        }
+        let (mut held, mut bits) = (0u64, 0u32);
+        for letter in letters {
+            held = (held << 5) | (ALPHABET.iter().position(|l| l == letter)? as u64);
+            bits += 5;
+        }
+        let whole = bits as usize / 8;
+        // What the last letter carries beyond the bytes is left out: it is zeros.
+        let spare = bits % 8;
+        let mut group = [0u8; 5];
+        for (at, byte) in group.iter_mut().take(whole).enumerate() {
+            *byte = (held >> (spare + 8 * (whole - 1 - at) as u32) & 0xff) as u8;
+        }
+        bytes.extend_from_slice(&group[..whole]);
+    }
+    Some(bytes)
+}
+
+/// Bytes as lowercase hexadecimal.
+pub fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// A text in hexadecimal, as bytes. `None` when a character is not a hexadecimal digit, or when
+/// there is an odd number of them.
+pub fn unhex(text: &str) -> Option<Vec<u8>> {
+    if !text.len().is_multiple_of(2) {
+        return None;
+    }
+    text.as_bytes()
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok())
+        .collect()
 }
 
 /// What the QR code shows, the key of an authenticator application: `account` is named under
@@ -248,6 +304,27 @@ mod tests {
             base32(b"12345678901234567890"),
             "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
         );
+        // And it reads back, with the padding and the case some write.
+        for text in [
+            "MY======",
+            "my",
+            "MZXQ====",
+            "mzxw6",
+            "MZXW6YTBOI",
+            "GEZDGNBVGY3TQOJQ GEZDGNBVGY3TQOJQ",
+        ] {
+            assert_eq!(
+                base32(&unbase32(text).unwrap()),
+                text.trim_end_matches('=').to_uppercase().replace(' ', ""),
+                "{text}"
+            );
+        }
+        assert_eq!(unbase32("MZ!"), None);
+        assert_eq!(unbase32("MZX"), None);
+        assert_eq!(unhex("00ff10").unwrap(), [0x00, 0xff, 0x10]);
+        assert_eq!(unhex("0"), None);
+        assert_eq!(unhex("0z"), None);
+        assert_eq!(super::hex(&[0xde, 0xad, 0xbe]), "deadbe");
         assert_eq!(
             link(b"12345678901234567890", "Bastien Bourez"),
             "otpauth://totp/Horizon%20Club:Bastien%20Bourez?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&issuer=Horizon%20Club&algorithm=SHA1&digits=6&period=30"

@@ -246,7 +246,7 @@ pub fn is_name(name: &str) -> bool {
 
 /// A text in hexadecimal, lowercase, as bytes.
 pub fn decode(hex: &str) -> Option<Vec<u8>> {
-    if hex.len() % 2 != 0 || !hex.is_ascii() {
+    if !hex.len().is_multiple_of(2) || !hex.is_ascii() {
         return None;
     }
     (0..hex.len())
