@@ -9,8 +9,8 @@ tout cela ne se fait en ligne de commande.
 
 `admin\HorizonClubAdmin.exe` est l'amorce de la racine (`HorizonClub.exe`) sous un autre nom :
 `launcher/bootstrap/src/main.rs` la reconnaît à son nom, ne règle aucun poste, et démarre le
-launcher avec `--admin`. L'installateur la pose avec l'adresse du dossier, comme l'amorce : copiée
-ailleurs (le bureau du responsable), elle trouve le club toute seule.
+launcher avec `--admin`. L'installateur la pose dans `admin\` : c'est de là seul (le dossier du
+club, au-dessus de son `admin\`, `club_around`), et de nulle part ailleurs, qu'elle trouve le club.
 
 À chaque ouverture, la porte demande **le code à six chiffres que montre l'application
 d'authentification** du responsable (`launcher/src/totp.rs`, `admin_door.rs`). Une session qui ne

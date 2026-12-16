@@ -7,7 +7,7 @@ description = "Horizon Club's stable entry point: starts the launcher's current 
 
 [workspace]
 
-# The file's name is what the share's root holds (the students' shortcut points at it), what
+# The file's name is what the club's root holds (what students open), what
 # `club-admin publish --bootstrap` copies it as, and what Windows shows for the process.
 [[bin]]
 name = "HorizonClub"

@@ -1,19 +1,20 @@
 //! The club's folder as every PC of the room reaches it, and what the students need to be allowed
 //! in it. The folder is on a share: `\\serveur\Horizon` as one PC opens it, `Z:\Horizon` as
-//! another does, with the share mapped to a letter. The root program carries the folder's address
-//! for all of them, and the game's data file remembers the folder it was written in: both want
+//! another does, with the share mapped to a letter. The installer installs into it, the game's
+//! data file remembers it, and the launcher names it to the program that sets a PC up: all want
 //! the one name every PC knows, the share's own.
 use super::*;
 use std::process::{Command, Stdio};
 
-/// The club's folder by the name every PC reaches it by ([`address::every_pc`]).
+/// The club's folder by the name every PC reaches it by
+/// ([`horizon_launcher::address::every_pc`]).
 pub(crate) fn every_pc(folder: &Path) -> PathBuf {
-    address::every_pc(folder)
+    horizon_launcher::address::every_pc(folder)
 }
 
-/// Whether the folder is on a share ([`address::on_a_share`]).
+/// Whether the folder is on a share ([`horizon_launcher::address::on_a_share`]).
 pub(crate) fn on_a_share(folder: &Path) -> bool {
-    address::on_a_share(folder)
+    horizon_launcher::address::on_a_share(folder)
 }
 
 /// What students need in the club's folder on its share: to read it all, and to write in

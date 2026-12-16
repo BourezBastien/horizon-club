@@ -12,9 +12,10 @@
 //!   taken from Mojang and prepared ([`prepare`]). Opened again in a folder that holds that
 //!   release's game, it keeps it and downloads nothing; a newer release brings its own, which
 //!   the club then plays. `--game` names a build, for a script;
-//! - the root program is given the folder's address ([`address`]): the copy of it a PC's desktop
-//!   holds finds the club from there; its twin in `admin\`, the administration's window's
-//!   program, carries it too;
+//! - `admin\HorizonClubAdmin.exe` is put in place: the root program under the name that opens
+//!   the club's administration. Both are the release's own files: no address is written in
+//!   either, and nothing is copied onto a PC (until 0.7.0 the root program was copied to the
+//!   desktops, and each PC's next set-up takes that copy away);
 //! - on a share, students are given the rights they need ([`share::let_students_in`]);
 //! - the administration's keys are drawn, once ([`draw_keys`]): its master code is shown in the
 //!   band at the end, and never again.
@@ -163,8 +164,7 @@ impl Game {
 
 /// Installs Horizon Club into `folder`: the release's programs ([`update::setup`]), the folders a
 /// club folder holds, `club.toml` when there is none, `managed.txt`, the game ([`put_game`]),
-/// the root program's address, the students' rights on a share, and the administration's keys
-/// ([`draw_keys`]).
+/// the students' rights on a share, and the administration's keys ([`draw_keys`]).
 fn install_into(
     folder: &Path,
     beside: &Path,
@@ -242,32 +242,6 @@ fn install_into(
             play(folder, tag)?;
         }
     }
-    // The root program carries the folder's address: a copy of it, taken onto a PC's desktop,
-    // starts the club from there. A copy of a program that carries none opens nothing, so what
-    // was written is read back from the file, and it is said in red when it is not there.
-    let root_program = folder.join(update::BOOTSTRAP);
-    let addressed = address::write_again(&root_program, folder);
-    let file = root_program.display().to_string();
-    match &addressed {
-        Ok(()) => say!(
-            Level::Done,
-            "{}",
-            trf(
-                "{file} carries the club folder's address: copied onto a PC, it starts the club \
-                 from there.",
-                &[("file", &file)]
-            )
-        ),
-        Err(why) => say!(
-            Level::Error,
-            "{}",
-            trf(
-                "{file} carries no address for the club's folder ({why}): a copy of it, on a PC's \
-                 desktop, would start nothing. Open this program again when nobody is playing.",
-                &[("file", &file), ("why", why)]
-            )
-        ),
-    }
     if share::on_a_share(folder) {
         // Students read the club's folder and write in online\, where their hosted servers are
         // announced. Given when this session may change the rights; the command to give them
@@ -295,30 +269,18 @@ fn install_into(
             )
         );
     }
-    // The administration's window's program is the root program under another name, and carries
-    // the address too: opened from admin\, or from wherever the supervisor copied it, it opens
-    // the administration. Without the address it still opens it from admin\.
+    // The administration's window's program is the root program under another name: opened
+    // from the `admin\` of the club's folder, and from nowhere else, it opens the administration.
     let admin_window = folder.join("admin").join(update::ADMIN_WINDOW);
     let file = admin_window.display().to_string();
-    match address::write_again(&admin_window, folder) {
-        Ok(()) => say!(
-            Level::Done,
-            "{}",
-            trf(
-                "{file} opens the club's administration from the supervisor's session.",
-                &[("file", &file)]
-            )
-        ),
-        Err(why) => say!(
-            Level::Warn,
-            "{}",
-            trf(
-                "{file} carries no address ({why}): opened from the club's admin\\ folder, it \
-                 opens the administration all the same.",
-                &[("file", &file), ("why", &why)]
-            )
-        ),
-    }
+    say!(
+        Level::Done,
+        "{}",
+        trf(
+            "{file} opens the club's administration from the supervisor's session.",
+            &[("file", &file)]
+        )
+    );
     // The administration's keys: drawn once, here and now, where only this session writes. The
     // master code is said in the band at the end, and never again. Once they are there, nothing
     // touches them: an install opened again changes no key.
@@ -355,11 +317,13 @@ fn install_into(
     // The last word: a band across the window, green when all is in place, then what is left to
     // do on each PC: the root program there sets the PC up when an administrator opens it. Its
     // path has a line of its own, so that the sentence before it is never pushed off the window.
-    let (how, mut band) = ended(&game, addressed.is_ok(), &release.version);
+    let root_program = folder.join(update::BOOTSTRAP);
+    let (how, mut band) = game.band(&release.version);
     band.push(
         tr(
-            "On each PC of the room, copy this file onto the desktop and open it once with your \
-           administrator account.",
+            "On each PC of the room, open this file once with your administrator account: it \
+             lets the hosted servers in, and takes away the copy an earlier version put on the \
+             desktop.",
         )
         .to_string(),
     );
@@ -387,40 +351,7 @@ fn install_into(
     if !yes {
         wait_for_enter();
     }
-    // A root program without its address is an install that did not finish: a copy of it, on a
-    // PC's desktop, starts nothing.
-    Ok(if addressed.is_ok() { 0 } else { 1 })
-}
-
-/// How the install ended: the game's band ([`Game::band`]), and never green while the root
-/// program carries no address: said there, and what to do.
-fn ended(game: &Game, addressed: bool, version: &str) -> (out::Banner, Vec<String>) {
-    let (how, mut lines) = game.band(version);
-    if !addressed {
-        if how == out::Banner::Good {
-            // The game's band says the install went with no error: it did not.
-            lines[0] = trf(
-                "Horizon Club {version} is installed, but its root program carries no address.",
-                &[("version", version)],
-            )
-            .to_string();
-        }
-        lines.push(
-            tr(
-                "The copy of it on a PC's desktop would start nothing. Open this program again \
-                 when nobody is playing.",
-            )
-            .to_string(),
-        );
-    }
-    (
-        if addressed || how != out::Banner::Good {
-            how
-        } else {
-            out::Banner::Attention
-        },
-        lines,
-    )
+    Ok(0)
 }
 
 /// Set in the tool an older installer handed over to ([`hand_over`]): it does not hand over in
@@ -793,27 +724,6 @@ mod tests {
                 lines[1].contains("Open this program") || lines[1].contains("Open the installer")
             );
         }
-    }
-
-    /// The band is never green while the root program carries no address: what it costs on the
-    /// PCs is said, and what to do.
-    #[test]
-    fn the_band_is_not_green_while_the_root_program_carries_no_address() {
-        let (how, lines) = ended(&Game::There("club-14-3567692".into()), true, "0.6.3");
-        assert_eq!(how, out::Banner::Good);
-        assert_eq!(lines.len(), 1, "{lines:?}");
-        let (how, lines) = ended(&Game::There("club-14-3567692".into()), false, "0.6.3");
-        assert_eq!(how, out::Banner::Attention);
-        assert_eq!(lines.len(), 2, "{lines:?}");
-        assert!(
-            lines[0].contains("carries no address") && !lines[0].contains("with no error"),
-            "{lines:?}"
-        );
-        assert!(lines[1].contains("Open this program again"), "{lines:?}");
-        // A band that was not green stays the one it was, the address said after.
-        let (how, lines) = ended(&Game::Later, false, "0.6.3");
-        assert_eq!(how, out::Banner::Attention);
-        assert_eq!(lines.len(), 3, "{lines:?}");
     }
 
     /// The administration's keys are drawn by the install that finds none, in a folder closed to

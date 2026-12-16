@@ -12,10 +12,14 @@ pub const WHERE: &str =
 
 /// What the launcher says to the program that sets a PC up: [`SET_UP`], then, for each program
 /// Windows was told to stop, [`UNBLOCK`] and its path, then [`PORTS`] and the hosted servers'
-/// ports (`25565-25575`).
+/// ports (`25565-25575`), then [`CLUB`] and the club's folder.
 pub const SET_UP: &str = "--set-up-pc";
 pub const UNBLOCK: &str = "--unblock";
 pub const PORTS: &str = "--ports";
+/// The club's folder, as every PC of the room reaches it by: the programs of every build in it
+/// are unblocked too. A program from before 0.7.1 does not read it, and found that folder by the
+/// address written in its own file then.
+pub const CLUB: &str = "--club";
 
 /// The kinds of network a rule is on, as bits in [`Rule::profiles`].
 pub const DOMAIN: u8 = 1;

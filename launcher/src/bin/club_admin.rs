@@ -30,7 +30,7 @@ mod share;
 use clap::{Parser, Subcommand};
 use horizon_launcher::backend;
 use horizon_launcher::i18n::{self, tr, trf};
-use horizon_launcher::{address, admin_keys, club, config, downloads, mojang, sources, update};
+use horizon_launcher::{admin_keys, club, config, downloads, mojang, sources, update};
 use out::{Banner, Level};
 use report::Finding;
 use std::fs;
@@ -359,8 +359,6 @@ fn run(
                     "{}",
                     tr("Copied the bootstrap to the club's root.")
                 );
-                // With the club folder's address in it, as the installer writes it.
-                address::write_into(&to, root)?;
             }
             Ok(0)
         }
@@ -600,30 +598,8 @@ fn check(root: &Path, config: Result<&config::Config, &config::Error>) -> Result
         current,
         launcher_there,
         bootstrap: root.join(update::BOOTSTRAP).is_file(),
-        root_address: carries_this_folder(root),
     };
     print_verdicts(&facts)
-}
-
-/// Whether the root program's file carries the address of this very club folder: as the path
-/// names it, or as every PC does when it is a mapped drive's letter.
-fn carries_this_folder(root: &Path) -> bool {
-    let carried = fs::read(root.join(update::BOOTSTRAP))
-        .ok()
-        .and_then(|program| address::carried(&program));
-    let spelled = |path: &Path| {
-        path.as_os_str()
-            .to_string_lossy()
-            .trim_end_matches(['\\', '/'])
-            .to_lowercase()
-    };
-    [root.to_path_buf(), share::every_pc(root)]
-        .iter()
-        .any(|path| {
-            carried
-                .as_deref()
-                .is_some_and(|carried| spelled(Path::new(carried)) == spelled(path))
-        })
 }
 
 impl report::Facts {
@@ -639,7 +615,6 @@ impl report::Facts {
             current: None,
             launcher_there: false,
             bootstrap: false,
-            root_address: false,
         }
     }
 }

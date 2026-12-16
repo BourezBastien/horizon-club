@@ -499,17 +499,9 @@ pub fn verify_named(file: &[u8], sums: &[u8], name: &str) -> Result<(), String> 
     verify_file(file, sums, name)
 }
 
-/// Whether `bytes` are the release's file of `place`: what its list of hashes names; for the
-/// bootstrap's two files, that file with a club folder's address written in the place it
-/// carries, as an install leaves it beside the installer when the installer stays in the club's
-/// folder.
+/// Whether `bytes` are the release's file of `place`: what its list of hashes names.
 fn is_release_file(place: Place, bytes: &[u8], sums: &[u8]) -> bool {
-    if verify_named(bytes, sums, place.name()).is_ok() {
-        return true;
-    }
-    matches!(place, Place::Bootstrap | Place::AdminWindow)
-        && crate::address::reset(bytes)
-            .is_some_and(|pristine| verify_file(&pristine, sums, place.name()).is_ok())
+    verify_named(bytes, sums, place.name()).is_ok()
 }
 
 /// Whether `file` has the SHA-256 the release's `sums` gives for `name`, whatever it is.

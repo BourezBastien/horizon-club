@@ -8,13 +8,13 @@
 - **Le réseau du club seulement.** Les élèves rejoignent les serveurs que le responsable inscrit dans `club.toml`, et ceux que d'autres élèves hébergent sur le réseau local.
 - **Héberger un serveur en quelques clics** depuis la page Serveurs : le créer (survie, créatif, aventure), le démarrer, dire qui peut entrer, changer ses réglages, le sauvegarder, supprimer une sauvegarde ou ouvrir son dossier.
 - **Un serveur ouvert à tout le club.** Dès sa création, un serveur hébergé depuis la page Serveurs peut être rejoint par tous les élèves ; son créateur, qui en est l'opérateur, peut le réserver à lui et à ses amis, qu'il choisit sur des cartes : une par ami, une par élève qui a son launcher ouvert. La barre latérale garde les serveurs des amis et ceux où l'élève a joué.
-- **Installé en deux gestes.** Un programme, ouvert dans le dossier partagé, s'occupe de tout ; un fichier, `HorizonClub.exe`, se copie sur le bureau de chaque poste. Les mondes et les réglages d'un élève restent sur son poste.
+- **Installé en un geste.** Un programme, ouvert dans le dossier partagé, s'occupe de tout ; les élèves ouvrent `HorizonClub.exe` dans ce dossier, et rien ne se copie sur les postes. Les mondes et les réglages d'un élève restent sur son poste.
 - **Mis à jour au même endroit.** Le launcher vit en un seul exemplaire sur le partage : une mise à jour là-bas, et chaque poste a la nouvelle version à son ouverture suivante.
 - **L'administration du club dans une fenêtre** (depuis la 0.7.0) : la console des serveurs hébergés par les élèves, exclure un élève ou lui imposer un nom, tout arrêter, derrière le code à six chiffres d'une application d'authentification.
 
 ## Installer
 
-Deux gestes, puis les élèves jouent.
+Un geste, puis les élèves jouent. Un second, sur chaque poste, règle le pare-feu à l'avance.
 
 ### Ce qu'il faut
 
@@ -30,21 +30,21 @@ Télécharger **`HorizonClubSetup.exe`** dans [Releases](../../releases), le pos
 
 Il ne pose aucune question. Il met en place les programmes, le jeu (de GitHub et de Mojang : une dizaine de minutes, selon le réseau), les droits du dossier pour les élèves, et un `club.toml` qui marche sans rien changer. Sa dernière bande dit comment ça s'est terminé :
 
-- une bande **verte** : tout est en place. Passe au geste 2 ;
+- une bande **verte** : tout est en place. Les élèves peuvent jouer ;
 - une bande **jaune** : installé, mais une ligne est à lire avant de continuer ;
 - une bande **rouge** : ça n'a pas pu finir. Les lignes rouges disent pourquoi, et rouvrir le programme reprend là où il s'est arrêté.
 
 Pour un essai, n'importe quel dossier de l'ordinateur convient : une ligne jaune rappelle alors que les autres postes ne le verront pas.
 
-### 2. Copier `HorizonClub.exe` sur le bureau de chaque poste
+### 2. Régler chaque poste une fois (conseillé)
 
-Il est à la racine du dossier du club, et il porte en lui l'adresse de ce dossier : copié sur un poste, il trouve le club tout seul. Depuis la 0.6.3, il a la même icône que le launcher.
+Les élèves ouvrent `HorizonClub.exe`, à la racine du dossier du club. Depuis la 0.7.1, rien n'est copié sur les bureaux.
 
-Sur chaque poste, l'ouvrir une fois avec un compte administrateur. Il demande s'il doit régler le poste, puis Windows demande une confirmation ; il règle alors le pare-feu pour les serveurs hébergés depuis la page Serveurs, et se pose sur le bureau de tous les comptes du poste. Une seule fois par poste ; avec la 0.6.2, une fois de plus sur les postes réglés avant, pour retirer ce qui bloque le jeu ; avec la 0.6.3, encore une fois : la copie du bureau est remplacée, elle qui n'avait pas d'icône. Avec un compte élève, rien n'est demandé.
+Sur chaque poste, ouvrir `HorizonClub.exe` une fois avec un compte administrateur. Il demande s'il doit régler le poste, puis Windows demande une confirmation ; il règle alors le pare-feu pour les serveurs hébergés depuis la page Serveurs. Une seule fois par poste. Avec la 0.7.1, les postes réglés avant sont réglés une fois de plus, et l'ancienne copie du bureau est enlevée. Avec un compte élève, rien n'est demandé.
 
-Le launcher fait sa part depuis la 0.6.2 : à chaque démarrage de serveur, il lit le pare-feu de Windows et, si les autres élèves ne peuvent pas entrer, la demande revient (Windows demande à un administrateur, depuis la session de l'élève). Elle revient à chaque fois, jusqu'à ce qu'un administrateur dise oui. Tant que personne n'a dit oui, la page du serveur le dit, pour le montrer à un adulte. Un élève qui a répondu « Annuler » à la fenêtre de Windows n'y peut rien : Windows garde alors une règle qui bloque le jeu, et c'est le oui d'un administrateur qui l'enlève. Depuis la 0.6.3, le launcher regarde aussi la copie du bureau au même moment : absente ou cassée, la demande revient de la même façon, et un oui la remplace.
+Sans ce réglage, le jeu marche, mais les serveurs hébergés depuis ce poste sont « Hors ligne » pour tous les autres : le pare-feu de Windows les bloque. Depuis la 0.6.2, démarrer un serveur sur ce poste fait revenir la demande (Windows demande à un administrateur, depuis la session de l'élève). Elle revient à chaque fois, jusqu'à ce qu'un administrateur dise oui. Tant que personne n'a dit oui, la page du serveur le dit, pour le montrer à un adulte. Un élève qui a répondu « Annuler » à la fenêtre de Windows n'y peut rien : Windows garde alors une règle qui bloque le jeu, et c'est le oui d'un administrateur qui l'enlève.
 
-Un élève l'ouvre : son nom vient de sa session Windows, il n'a aucun compte à créer, et il joue. Depuis la 0.6.3, une session écrite `nom.prénom` joue sous son prénom seul : `dupont.marie` joue « Marie ». Deux élèves du même prénom se le partagent : la première garde « Marie », l'autre prend l'initiale de son nom (« Marie_D »). Rien n'affiche le nom de famille, ni dans le jeu ni sur le partage. Ce qu'un élève avait avant suit sous son nouveau nom (ses inventaires, sa place sur les serveurs), et sa liste d'amis aussi. Tant que personne n'a ouvert le programme avec un compte administrateur sur un poste, le jeu y marche, mais les serveurs hébergés depuis ce poste sont « Hors ligne » pour tous les autres : le pare-feu de Windows les bloque. Depuis la 0.6.2, démarrer un serveur sur ce poste fait revenir la demande : un administrateur présent dit oui, et le poste est réglé.
+Un élève l'ouvre : son nom vient de sa session Windows, il n'a aucun compte à créer, et il joue. Depuis la 0.6.3, une session écrite `nom.prénom` joue sous son prénom seul : `dupont.marie` joue « Marie ». Deux élèves du même prénom se le partagent : la première garde « Marie », l'autre prend l'initiale de son nom (« Marie_D »). Rien n'affiche le nom de famille, ni dans le jeu ni sur le partage. Ce qu'un élève avait avant suit sous son nouveau nom (ses inventaires, sa place sur les serveurs), et sa liste d'amis aussi.
 
 Les élèves n'interdisent plus personne depuis la 0.6.3 : le créateur d'un serveur hébergé y est opérateur du niveau qui joue avec le jeu (mode de jeu, téléportation, objets), et `ban` et `kick` lui sont refusés dans le jeu comme dans la console.
 
@@ -68,13 +68,12 @@ Une seule fois, dans le dossier du club : télécharger le nouveau `HorizonClubS
 ### En cas de problème
 
 - `admin\club-admin.exe check` dit toujours où en est le dossier du club, et quoi lancer.
-- Un `HorizonClub.exe` copié sur un poste dit « Horizon Club ne trouve pas le dossier du club » : cette copie ne porte pas l'adresse du dossier. Rouvrir l'installateur dans le dossier du club réécrit cette adresse, et il le dit en rouge si elle n'a pas pris ; le launcher du responsable l'écrit aussi à son ouverture. Il reste à remettre le fichier sur les postes : le prochain démarrage d'un serveur sur un poste refait la demande, et un oui d'un administrateur remplace la copie. `admin\club-admin.exe check` dit si celui de la racine porte l'adresse.
-- L'icône du bureau reste sans image sur un poste : la copie date d'avant la 0.6.3. Y ouvrir `HorizonClub.exe` une fois avec un compte administrateur la remplace.
+- Une icône Horizon Club reste sur le bureau d'un poste : elle date d'avant la 0.7.1, et Horizon Club n'en pose plus. Dans le dossier du club, ouvrir `HorizonClub.exe` une fois avec un compte administrateur : l'ancienne copie est enlevée. Ouverte elle-même par l'administrateur, la copie dit qu'elle tourne : c'est alors le `HorizonClub.exe` du dossier du club qu'il faut ouvrir.
 - Un élève n'a plus ses objets ni ses droits depuis les prénoms : ils suivent d'eux-mêmes sous le nouveau nom, à l'ouverture du launcher et au démarrage de chaque serveur. Sur un serveur d'un autre élève, c'est au prochain démarrage de ce serveur. Sa liste d'amis suit aussi.
 - Un élève peut encore bannir ou expulser quelqu'un : le serveur a été créé avant la 0.6.3 et n'a pas redémarré depuis. Le redémarrer règle ses opérateurs.
 - L'installateur finit en jaune, « les fichiers du jeu n'ont pas pu être préparés » : rouvrir le programme reprend là où il s'est arrêté. La ligne rouge dit pourquoi. Un dossier ouvert par `\\localhost\…` ne peut pas être préparé (Java n'y lit pas les fichiers du jeu) : ouvrir le partage par son vrai nom, `\\serveur\Horizon`.
 - Le jeu ou un serveur met des minutes à démarrer (la page « Mojang Studios » reste longtemps) : le jeu n'arrive pas à lire son fichier unique, `horizon-data.bin`, et ouvre 22 000 fichiers sur le réseau à la place. `check` le dit. Rouvrir l'installateur dans le dossier du club, par le réseau, réécrit ce fichier.
-- Les serveurs des autres élèves sont « Hors ligne » et « Rejoindre » ne fait rien : c'est le pare-feu du poste qui les héberge. Y ouvrir `HorizonClub.exe` une fois avec un compte administrateur (geste 2), ou, depuis la 0.6.2, y démarrer un serveur : Windows demande, et les règles que Windows a gardées après un « Annuler » sont retirées. Le créateur d'un serveur entre toujours chez lui, même bloqué : son cas ne dit rien.
+- Les serveurs des autres élèves sont « Hors ligne » et « Rejoindre » ne fait rien : c'est le pare-feu du poste qui les héberge. Y ouvrir `HorizonClub.exe` (dans le dossier du club) une fois avec un compte administrateur (étape 2), ou, depuis la 0.6.2, y démarrer un serveur : Windows demande, et les règles que Windows a gardées après un « Annuler » sont retirées. Le créateur d'un serveur entre toujours chez lui, même bloqué : son cas ne dit rien.
 - Les serveurs créés avant la 0.6.0 n'acceptaient que leur créateur et ses amis, sans que personne l'ait choisi. Depuis cette version, chacun s'ouvre à tout le club la première fois que son créateur ouvre la page Serveurs (ou le démarre) ; rien à faire.
 - Un serveur hébergé n'apparaît pas chez les autres : il n'est annoncé que pendant qu'il tourne, et l'onglet Multijoueur se rafraîchit toutes les 5 secondes, à son ouverture aussi.
 - Un launcher qui plante laisse un rapport dans `%LOCALAPPDATA%\HorizonClub\launcher\crash-reports\`.
@@ -86,7 +85,7 @@ Une seule fois, dans le dossier du club : télécharger le nouveau `HorizonClubS
 | Fichier | Rôle | Où sur le partage |
 |---|---|---|
 | `HorizonClubSetup.exe` | l'installateur : le seul à télécharger, à ouvrir dans le dossier partagé | il pose le reste lui-même |
-| `HorizonClub.exe` | le fichier à copier sur le bureau de chaque poste | racine ; l'installateur en pose une copie dans `admin\` sous le nom `HorizonClubAdmin.exe`, qui ouvre l'administration |
+| `HorizonClub.exe` | ce qu'on ouvre pour jouer : le programme de la racine du dossier du club, jamais copié ailleurs | racine ; l'installateur en pose une copie dans `admin\` sous le nom `HorizonClubAdmin.exe`, qui ouvre l'administration |
 | `HorizonClubLauncher.exe` | le launcher | `app\<version>\` |
 | `club-admin.exe` | l'outil en ligne de commande du responsable | `admin\` |
 | `core.zip` | le jeu, construit par GitHub | déballé dans `core\<build>\` |

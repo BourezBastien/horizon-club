@@ -1,13 +1,17 @@
 # Horizon Club: what each student's PC needs, once, with an administrator's rights (by hand, or
-# through a Group Policy start script). Two things:
+# through a Group Policy start script). One thing:
 #
-#   - a shortcut on the Public desktop, so every account of the PC finds the club's launcher;
 #   - firewall rules, so other students can join the servers hosted from this PC, and see the
 #     worlds opened to the LAN.
 #
-#   powershell -ExecutionPolicy Bypass -File setup-pc.ps1 -Target "\\SERVEUR\Horizon\HorizonClub.exe"
+# Horizon Club puts nothing on a PC's desktop since 0.7.1: students open HorizonClub.exe in the
+# club's folder. The shortcut this script wrote before (`Horizon Club.lnk` on the Public desktop)
+# is taken away when it is still there.
 #
-# `-Target` is the stable entry point at the root of the club's share (docs/school-edition).
+#   powershell -ExecutionPolicy Bypass -File setup-pc.ps1
+#
+# `-Target` named the stable entry point at the root of the club's share, which that shortcut
+# pointed at. It is read no more, and stays so that a command written before still runs.
 # The rules let in the hosted servers' ports only (TCP 25565 to 25575 by default: the same
 # numbers as `first_port` and `last_port` in club.toml), and the LAN discovery datagrams
 # (UDP 4445), from the local network only. A world opened to the LAN from the pause menu takes
@@ -16,7 +20,7 @@
 # Servers page has no such limit.
 [CmdletBinding(SupportsShouldProcess = $true)]
 param(
-    [Parameter(Mandatory = $true)][string]$Target,
+    [string]$Target = '',
     [string]$Name = 'Horizon Club',
     [int]$FirstPort = 25565,
     [int]$LastPort = 25575,
@@ -35,15 +39,11 @@ if ($LastPort -lt $FirstPort) {
     throw '-LastPort must not be smaller than -FirstPort.'
 }
 
-# The shortcut, written by the shell itself: a hand-made .lnk file has no target list, and
-# Explorer then shows an empty target and starts nothing.
+# The shortcut this script wrote until 0.7.1: taken away, so that no PC of the room keeps one.
 $desktop = [Environment]::GetFolderPath('CommonDesktopDirectory')
 $link = Join-Path $desktop ($Name + '.lnk')
-if ($PSCmdlet.ShouldProcess($link, "Create a shortcut to $Target")) {
-    $shell = New-Object -ComObject WScript.Shell
-    $shortcut = $shell.CreateShortcut($link)
-    $shortcut.TargetPath = $Target
-    $shortcut.Save()
+if ($PSCmdlet.ShouldProcess($link, 'Take the shortcut away') -and (Test-Path -LiteralPath $link)) {
+    Remove-Item -LiteralPath $link
 }
 
 # One rule per protocol: a port range on TCP for the hosted servers, the fixed UDP port for the
@@ -71,5 +71,5 @@ foreach ($rule in $rules) {
         -RemoteAddress LocalSubnet | Out-Null
 }
 
-Write-Output "Shortcut: $link"
+Write-Output "Shortcut: none. Horizon Club is opened from the club's folder (HorizonClub.exe)."
 Write-Output "Firewall: TCP $FirstPort-$LastPort and UDP $DiscoveryPort, inbound, local network only."
