@@ -63,6 +63,7 @@ Une seule fois, dans le dossier du club : télécharger le nouveau `HorizonClubS
 
 - **Par le launcher** : à son ouverture, la session du responsable propose « Mettre à jour » quand une version plus récente est là. Le launcher seul est mis à jour ; le jeu attend l'installateur.
 - **Sans fenêtre** : `admin\club-admin.exe update` (le launcher seul).
+- **La 0.7.0 se met en place par l'installateur**, pas par le bouton du launcher : elle ajoute `admin\HorizonClubAdmin.exe` et tire les clés de l'administration, dont l'installateur montre le code maître une seule fois. Mis à jour par le bouton, le launcher est à jour mais l'administration n'est pas en place : ouvrir `HorizonClubSetup.exe` dans le dossier du club ensuite.
 
 ### En cas de problème
 
