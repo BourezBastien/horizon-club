@@ -2,6 +2,7 @@
 pub mod address;
 pub mod backend;
 pub mod club;
+pub mod club_state;
 pub mod config;
 pub mod desktop_seams;
 pub mod downloads;

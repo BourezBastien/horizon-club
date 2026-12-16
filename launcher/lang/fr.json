@@ -536,5 +536,7 @@
   "The firewall of this PC could not be read ({error}): nothing can say whether the other students can enter its servers.": "Le pare-feu de ce poste n'a pas pu être lu ({error}) : rien ne peut dire si les autres élèves peuvent entrer dans ses serveurs.",
   "The request was refused or got no answer.": "La demande a été refusée ou est restée sans réponse.",
   "The request could not be made ({error}).": "La demande n'a pas pu être faite ({error}).",
-  "The program that sets a PC up came before this launcher: open HorizonClubSetup.exe once more in the club's folder.": "Le programme qui règle un poste est plus ancien que ce launcher : ouvrez encore une fois HorizonClubSetup.exe dans le dossier du club."
+  "The program that sets a PC up came before this launcher: open HorizonClubSetup.exe once more in the club's folder.": "Le programme qui règle un poste est plus ancien que ce launcher : ouvrez encore une fois HorizonClubSetup.exe dans le dossier du club.",
+  "{file} cannot be understood: {error}": "{file} ne peut pas être compris : {error}",
+  "{file} could not be replaced ({error}): the club keeps what it was told before.": "{file} n'a pas pu être remplacé ({error}) : le club garde ce qu'on lui avait dit avant."
 }
