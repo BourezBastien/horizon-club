@@ -1,6 +1,7 @@
 //! The launcher's core, shared by the GUI.
 pub mod address;
 pub mod admin_keys;
+pub mod agent;
 pub mod backend;
 pub mod club;
 pub mod club_state;

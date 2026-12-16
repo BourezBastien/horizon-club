@@ -36,8 +36,11 @@ tokio = { version = "1", features = ["rt-multi-thread", "fs", "io-util", "sync",
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "socks", "stream"] }
 futures-util = "0.3"
 httpdate = "1"
-# A game home's slot is named for the home's path (`windows_runtime::key`).
+# A game home's slot is named for the home's path (`windows_runtime::key`); session identifiers
+# and master codes are hashes (`club_state`, `admin_keys`).
 sha2 = "0.10"
+# The administration signs the orders it sends to the launchers (`agent`); already in the lockfile.
+ring = "0.17"
 flate2 = "1"
 toml = "1.1"
 zip = { version = "9.1.3", default-features = false, features = ["deflate"] }

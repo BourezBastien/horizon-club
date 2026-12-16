@@ -188,6 +188,10 @@ pub const PEOPLE: &str = "people";
 pub struct Person {
     /// Their player name.
     pub name: String,
+    /// The computer their launcher runs on, as [`computer`] names it. A launcher of before it
+    /// wrote it says nothing.
+    #[serde(default)]
+    pub computer: String,
     /// When their launcher wrote it: seconds since the Unix epoch, by its own clock.
     pub at: u64,
 }
@@ -196,7 +200,11 @@ impl Person {
     /// The line its file holds, as [`Announcement::text`] writes its own.
     pub fn text(&self) -> String {
         let name = serde_json::Value::String(self.name.clone()).to_string();
-        format!("{{\"name\": {name}, \"at\": {}}}", self.at)
+        let computer = serde_json::Value::String(self.computer.clone()).to_string();
+        format!(
+            "{{\"name\": {name}, \"computer\": {computer}, \"at\": {}}}",
+            self.at
+        )
     }
 }
 
@@ -569,6 +577,7 @@ mod tests {
         assert!(present(&mut watch, &dir, "Jdupont", start).is_empty());
         let person = |name: &str, at: u64| Person {
             name: name.into(),
+            computer: "PC-CLUB".into(),
             at,
         };
         // The folder is not laid out yet: writing makes it.
@@ -578,11 +587,20 @@ mod tests {
         let folder = people_dir(&dir);
         assert_eq!(
             std::fs::read_to_string(folder.join("Jdupont.json")).unwrap(),
-            r#"{"name": "Jdupont", "at": 1763800000}"#
+            r#"{"name": "Jdupont", "computer": "PC-CLUB", "at": 1763800000}"#
         );
         assert_eq!(
             parse_person(&person("Alice", AT).text()),
             Some(person("Alice", AT))
+        );
+        // A launcher of before it wrote the computer: read all the same, as one that says none.
+        assert_eq!(
+            parse_person(r#"{"name": "Alice", "at": 1}"#),
+            Some(Person {
+                name: "Alice".into(),
+                computer: String::new(),
+                at: 1,
+            })
         );
         std::fs::write(folder.join("Bob.json"), person("Bob", AT + 600).text()).unwrap();
         std::fs::write(folder.join("Zed.json"), "{ not json").unwrap();

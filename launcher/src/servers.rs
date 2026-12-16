@@ -22,6 +22,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Mutex;
 use std::time::Duration;
 
 pub(crate) const PROGRAM: &str = if cfg!(windows) {
@@ -567,6 +568,49 @@ pub fn port_of(dir: &Path) -> Option<u16> {
 /// The ports the launcher's other servers use: their game port.
 pub fn ports_taken() -> Vec<u16> {
     list().iter().filter_map(|e| port_of(&e.dir)).collect()
+}
+
+// ----- The servers this launcher started -----------------------------------------------------------
+
+/// The servers this launcher started: it stops them when it closes, and announces the first
+/// that runs (`servers_page`), whether its window or the administration's orders started them
+/// ([`crate::agent`]).
+static STARTED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// Notes that this launcher started the server in `dir`, once.
+pub fn started(dir: &Path) {
+    let mut started = STARTED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if !started.iter().any(|at| at == dir) {
+        started.push(dir.to_path_buf());
+    }
+}
+
+/// The servers this launcher started.
+pub fn started_here() -> Vec<PathBuf> {
+    STARTED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+}
+
+/// Forgets the server in `dir`: its folder is gone, or it is not this launcher's.
+pub fn not_started(dir: &Path) {
+    STARTED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .retain(|at| at != dir);
+}
+
+/// Stops the servers this launcher started, as it does when it closes and when the club's
+/// administration locks the club: through the running server's API.
+pub fn stop_started() {
+    for dir in started_here() {
+        if let Some(api) = Api::open(&dir) {
+            let _ = api.call("POST", "/api/v1/stop", None);
+        }
+    }
 }
 
 /// The player's worlds (the game home's `saves/`), newest first: their name and folder.

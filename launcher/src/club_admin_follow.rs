@@ -14,7 +14,8 @@ impl Launcher {
         self.reload_club();
         let kept_out = horizon_launcher::club_state::refusal().is_some();
         if kept_out && !self.admin_kept_out {
-            servers_page::stop_on_quit();
+            // The launcher stays open: it still says who is at this computer.
+            horizon_launcher::servers::stop_started();
             if let Some(game) = &mut self.client {
                 game.kill();
             }

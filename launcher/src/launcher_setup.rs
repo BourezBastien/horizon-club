@@ -130,6 +130,9 @@ impl Launcher {
         // What the club's administration says is read again while the window is open.
         horizon_launcher::club_state::watch();
         this.admin_said = horizon_launcher::club_state::said();
+        // The orders of the administration wait in the club's folder: this launcher looks for
+        // them from now on.
+        horizon_launcher::agent::watch();
         // What the players of this computer had under their names of before is carried to
         // today's: this launcher's own name is claimed by now, so the club's book says it.
         horizon_launcher::identity::carry_on_this_computer();

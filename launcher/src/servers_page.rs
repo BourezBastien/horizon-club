@@ -26,10 +26,6 @@ use glass_servers::glass_setting_row;
 mod servers_format;
 use servers_format::{backup_label, bytes, uptime};
 
-/// The servers this launcher started in this session, stopped when it closes: a hosted server
-/// lives as long as its launcher window (`stop_on_quit`).
-static STARTED_HERE: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
-
 /// The player of this launcher, for `stop_on_quit`: who it said has the launcher open.
 static ME: Mutex<Option<String>> = Mutex::new(None);
 
@@ -454,11 +450,7 @@ impl Servers {
 /// Stops the servers this launcher started and takes their announcement away: in this edition a
 /// hosted server lives as long as its launcher window.
 pub(super) fn stop_on_quit() {
-    for dir in STARTED_HERE.lock().unwrap().drain(..) {
-        if let Some(api) = servers::Api::open(&dir) {
-            let _ = api.call("POST", "/api/v1/stop", None);
-        }
-    }
+    servers::stop_started();
     if let Err(e) = online::remove(&club::online_dir()) {
         eprintln!("Horizon launcher: could not remove the announcement: {e}");
     }
@@ -621,12 +613,9 @@ impl Launcher {
                 };
                 // The other servers this launcher started keep running while one is open: their
                 // status is read in the same poll, so the announcement follows them honestly.
-                let others: Vec<PathBuf> = STARTED_HERE
-                    .lock()
-                    .unwrap()
-                    .iter()
-                    .filter(|d| **d != dir)
-                    .cloned()
+                let others: Vec<PathBuf> = servers::started_here()
+                    .into_iter()
+                    .filter(|d| *d != dir)
                     .collect();
                 // Servers made before 0.6.0 open to the club here, the first time the page shows.
                 let tag = self.selected().map(str::to_owned);
@@ -682,9 +671,7 @@ impl Launcher {
     /// supervisor's to make: a student who cannot write there is not hosting for the club, said
     /// once in the launcher's own log and never in the window.
     fn announce(&mut self) {
-        let running = STARTED_HERE
-            .lock()
-            .unwrap()
+        let running = servers::started_here()
             .iter()
             .find(|d| {
                 self.servers
@@ -777,6 +764,7 @@ impl Launcher {
             if let Some(name) = &mine {
                 let person = online::Person {
                     name: name.clone(),
+                    computer: online::computer(),
                     at: server_list::now(),
                 };
                 if online::write_person(&dir, &person).is_err()
@@ -917,10 +905,7 @@ impl Launcher {
                 s.list = servers::list();
                 s.modes.clear();
                 s.statuses.remove(&dir);
-                STARTED_HERE
-                    .lock()
-                    .unwrap()
-                    .retain(|started| started != &dir);
+                servers::not_started(&dir);
                 if !s.list.iter().any(|entry| entry.dir == dir) {
                     s.open = None;
                     self.side_servers = s.list.clone();
@@ -1099,7 +1084,7 @@ impl Launcher {
         let Some(tag) = self.selected().map(str::to_owned) else {
             return;
         };
-        STARTED_HERE.lock().unwrap().push(dir.clone());
+        servers::started(&dir);
         self.servers.restart_needed.clear();
         self.server_job("Starting", move |log, kept| {
             servers::let_in(&tag, log, kept);

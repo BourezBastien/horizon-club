@@ -549,5 +549,17 @@
   "The folder {folder} could not be closed to the students ({error}). On the file server, as an administrator, in the club's folder: icacls \"admin\\keys\" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)(F) *S-1-5-32-544:(OI)(CI)(F) *{owner}:(OI)(CI)(F). Then open this window again.": "Le dossier {folder} n'a pas pu être fermé aux élèves ({error}). Sur le serveur de fichiers, en tant qu'administrateur, dans le dossier du club : icacls \"admin\\keys\" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)(F) *S-1-5-32-544:(OI)(CI)(F) *{owner}:(OI)(CI)(F). Puis rouvre cette fenêtre.",
   "The folder of the keys is closed to the students on Windows only.": "Le dossier des clés n'est fermé aux élèves que sous Windows.",
   "these accounts may read it: {accounts}": "ces comptes peuvent le lire : {accounts}",
-  "This session's account could not be found.": "Le compte de cette session n'a pas été trouvé."
+  "This session's account could not be found.": "Le compte de cette session n'a pas été trouvé.",
+  "The administration's signing key says nothing that can be read.": "La clé de signature de l'administration dit quelque chose qui ne peut pas être lu.",
+  "This is not an order.": "Ce n'est pas un ordre.",
+  "The order is for another computer.": "L'ordre est pour un autre ordinateur.",
+  "The order is not the administration's.": "L'ordre ne vient pas de l'administration.",
+  "The order waited too long, or comes from a clock too far from this computer's.": "L'ordre a attendu trop longtemps, ou vient d'une horloge trop éloignée de celle de cet ordinateur.",
+  "No server of this computer is named {name}.": "Aucun serveur de cet ordinateur ne s'appelle {name}.",
+  "No game build is installed in the club's folder.": "Aucune build du jeu n'est installée dans le dossier du club.",
+  "The server isn't running.": "Le serveur ne tourne pas.",
+  "{player} is not a name the game takes.": "{player} n'est pas un nom que le jeu accepte.",
+  "The server started, and stopped again at once.": "Le serveur a démarré, puis s'est arrêté aussitôt.",
+  "The server could not be started.": "Le serveur n'a pas pu être démarré.",
+  "The launcher of this computer answered nothing: it is off, or its folder of the club is not the same.": "Le launcher de cet ordinateur n'a rien répondu : il est éteint, ou son dossier du club n'est pas le même."
 }
