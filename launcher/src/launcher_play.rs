@@ -81,6 +81,10 @@ impl Launcher {
                 rail: tr(rail).to_string(),
             })
         };
+        // What the club's administration says comes first: a club it closed plays nothing.
+        if let Some(refusal) = horizon_launcher::club_state::refusal() {
+            return said(refusal.message(), refusal.rail());
+        }
         if let Some(error) = &self.config_error {
             return said(error.clone(), "The club's file could not be read");
         }

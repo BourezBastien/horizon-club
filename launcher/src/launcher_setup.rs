@@ -71,6 +71,8 @@ impl Launcher {
             config_error: None,
             refusal: None,
             checked: None,
+            admin_said: 0,
+            admin_kept_out: false,
             console_log: VecDeque::new(),
             log_revision: 0,
             client: None,
@@ -125,6 +127,9 @@ impl Launcher {
         // The club's file, read before the first frame: the window is in the club's language and
         // says what keeps the game from starting, if anything.
         this.reload_club();
+        // What the club's administration says is read again while the window is open.
+        horizon_launcher::club_state::watch();
+        this.admin_said = horizon_launcher::club_state::said();
         // What the players of this computer had under their names of before is carried to
         // today's: this launcher's own name is claimed by now, so the club's book says it.
         horizon_launcher::identity::carry_on_this_computer();

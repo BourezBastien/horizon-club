@@ -16,6 +16,7 @@ mod launcher_setup;
 mod widgets;
 pub(crate) use widgets::*;
 mod blocks;
+mod club_admin_follow;
 mod console_page;
 mod cull;
 mod frame;
@@ -208,6 +209,12 @@ struct Launcher {
     refusal: Option<Refusal>,
     /// When the club's file and the club's builds were last read again (`reload_club`).
     checked: Option<Instant>,
+    /// What was last known of the club's administration (`club_admin_follow`): a change is
+    /// followed at once.
+    admin_said: u64,
+    /// Whether the club's administration kept this session from playing at the last look: what
+    /// it stopped then is stopped once.
+    admin_kept_out: bool,
     /// Lines the game printed since the launcher started: the Console tab's. It only grows, so
     /// it moves when a line arrives even while it is full and its length stays.
     console_log: VecDeque<String>,

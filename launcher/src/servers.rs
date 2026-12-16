@@ -302,6 +302,15 @@ pub fn run_managed(
     args: &[&str],
     line: &dyn Fn(String),
 ) -> Result<(), Problem> {
+    // A club its administration locked hosts nothing; a stop still goes.
+    if args
+        .first()
+        .is_some_and(|arg| matches!(*arg, "start" | "restart"))
+    {
+        if let Some(refusal) = crate::club_state::refusal() {
+            return Err(Problem::plain(refusal.message()));
+        }
+    }
     let supervisor = command(tag, dir, args).map_err(Problem::plain)?;
     horizon_server_launch::engine_command(Path::new(supervisor.get_program()), dir)
         .map_err(|e| Problem::plain(e.to_string()))?;

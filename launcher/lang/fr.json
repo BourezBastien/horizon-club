@@ -538,5 +538,9 @@
   "The request could not be made ({error}).": "La demande n'a pas pu être faite ({error}).",
   "The program that sets a PC up came before this launcher: open HorizonClubSetup.exe once more in the club's folder.": "Le programme qui règle un poste est plus ancien que ce launcher : ouvrez encore une fois HorizonClubSetup.exe dans le dossier du club.",
   "{file} cannot be understood: {error}": "{file} ne peut pas être compris : {error}",
-  "{file} could not be replaced ({error}): the club keeps what it was told before.": "{file} n'a pas pu être remplacé ({error}) : le club garde ce qu'on lui avait dit avant."
+  "{file} could not be replaced ({error}): the club keeps what it was told before.": "{file} n'a pas pu être remplacé ({error}) : le club garde ce qu'on lui avait dit avant.",
+  "The club is closed by its supervisor: nobody plays until it is opened again.": "Le club est fermé par son responsable : personne ne joue avant qu'il soit rouvert.",
+  "This session is not allowed in the club anymore. See the club's supervisor.": "Cette session n'a plus sa place au club. Vois le responsable du club.",
+  "The club is closed": "Le club est fermé",
+  "Not allowed in the club": "Plus de place au club"
 }

@@ -982,6 +982,10 @@ pub struct Staged {
 /// staged copy (`windows_runtime`), which the first Play of a build copies: on a share that takes
 /// seconds, so the window calls this off its own thread.
 pub fn prepare_command(cmd: Command) -> Result<Staged, String> {
+    // What the club's administration says comes first: a locked club plays nothing.
+    if let Some(refusal) = crate::club_state::refusal() {
+        return Err(refusal.message());
+    }
     #[cfg(windows)]
     {
         let program = cmd.get_program().to_string_lossy().into_owned();

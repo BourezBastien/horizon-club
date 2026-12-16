@@ -225,7 +225,8 @@ pub fn player_name(
 
 /// Who plays on this Windows session: their Minecraft name ([`player_name`]); unless `shared`
 /// lists the session's login among those several students share, which play under no name at
-/// all. In a club, the names other students claimed are taken ([`named_in`]).
+/// all. In a club, the names other students claimed are taken ([`named_in`]), and the name the
+/// supervisor chose for the session comes first ([`imposed`]).
 pub fn player(shared: &[String]) -> Result<String, IdentityError> {
     let login = login().ok_or(IdentityError::TooShort)?;
     if is_shared(&login, shared) {
@@ -234,7 +235,38 @@ pub fn player(shared: &[String]) -> Result<String, IdentityError> {
     if !crate::club::has_root() {
         return player_name(&login, &mut |_| None);
     }
-    named_in(&crate::club::online_dir().join(NAMES), &login)
+    let names = crate::club::online_dir().join(NAMES);
+    if let Some(name) = imposed(&login, &names) {
+        return Ok(name);
+    }
+    named_in(&names, &login)
+}
+
+/// The name the club's administration gives this session, when it gives one
+/// ([`crate::club_state::State::imposes`]): claimed in the club's folder, whoever claimed it
+/// before, so that nobody else plays under it.
+fn imposed(login: &str, names: &Path) -> Option<String> {
+    let state = crate::club_state::current()?;
+    let name = state.imposes(&state.id(login))?;
+    let former = former_name(login).map(|name| player_id(&name)).ok()?;
+    imposed_in(name, &former, &mut |claimed, said| {
+        fs::create_dir_all(names).is_ok() && fs::write(names.join(claimed), said.as_bytes()).is_ok()
+    })
+}
+
+/// [`imposed`] where the club's folder can be written in: `claim` says of a name that it is
+/// the session's, by the identifier the session had under its name of before. `None` when the
+/// name is not one the game takes: the session then plays under its own.
+fn imposed_in(
+    name: &str,
+    former: &str,
+    claim: &mut dyn FnMut(&str, &str) -> bool,
+) -> Option<String> {
+    if !crate::club_state::is_name(name) {
+        return None;
+    }
+    let _ = claim(name, former);
+    Some(name.to_owned())
 }
 
 /// The Minecraft name of a Windows login in a club, whose claimed names are files in `names`:
@@ -575,6 +607,33 @@ mod tests {
             players(&["Marie"])
         );
         assert_eq!(carried_names(&players(&["Bob"]), &[]), players(&["Bob"]));
+    }
+
+    /// A name the club's supervisor chose for a session is the one it plays under, claimed as
+    /// its own in the club's folder; one the game would not take is not imposed.
+    #[test]
+    fn a_name_the_supervisor_chose_is_the_one_the_session_plays_under() {
+        let mut state = crate::club_state::State {
+            salt: "00".into(),
+            ..Default::default()
+        };
+        let id = state.id("dupont.marie");
+        state.names.insert(id, "Marie_D".into());
+        assert_eq!(state.imposes(&state.id("dupont.marie")), Some("Marie_D"));
+        assert_eq!(state.imposes(&state.id("durand.marie")), None);
+        let mut said = Vec::new();
+        let mut claim = |name: &str, former: &str| {
+            said.push((name.to_owned(), former.to_owned()));
+            true
+        };
+        assert_eq!(
+            imposed_in("Marie_D", &player_id("Dupontmarie"), &mut claim),
+            Some("Marie_D".to_owned())
+        );
+        assert_eq!(said, [("Marie_D".to_owned(), player_id("Dupontmarie"))]);
+        for not_a_name in ["Marie Dupont", "", "ab"] {
+            assert_eq!(imposed_in(not_a_name, "x", &mut |_, _| true), None);
+        }
     }
 
     /// The player's identifier is vanilla's own: the published one of a name without an account.

@@ -6,12 +6,15 @@
 //!
 //! Students read the club's folder, so the file says no login: a session is known there by an
 //! identifier ([`identifier`]), the hash of its login with a salt.
-use crate::i18n::trf;
+use crate::i18n::{tr, trf};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 /// The file's name at the root of the club.
 pub const FILE: &str = "club-admin.json";
@@ -95,6 +98,136 @@ impl State {
     pub fn imposes(&self, id: &str) -> Option<&str> {
         self.names.get(id).map(String::as_str)
     }
+}
+
+/// Why a session plays nothing, as the club's administration says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// The club is locked: nobody plays.
+    Locked,
+    /// The session is kept out of the club.
+    KeptOut,
+}
+
+impl Refusal {
+    /// Said to the student, in the launcher's language.
+    pub fn message(self) -> String {
+        match self {
+            Self::Locked => {
+                tr("The club is closed by its supervisor: nobody plays until it is opened again.")
+            }
+            Self::KeptOut => {
+                tr("This session is not allowed in the club anymore. See the club's supervisor.")
+            }
+        }
+        .to_string()
+    }
+
+    /// The few words the window's Play page names it by.
+    pub fn rail(self) -> &'static str {
+        match self {
+            Self::Locked => "The club is closed",
+            Self::KeptOut => "Not allowed in the club",
+        }
+    }
+}
+
+/// What the file says of a session: why it plays nothing, or nothing.
+pub fn refusal_in(state: &State, login: &str) -> Option<Refusal> {
+    if state.locked {
+        Some(Refusal::Locked)
+    } else if state.excludes(&state.id(login)) {
+        Some(Refusal::KeptOut)
+    } else {
+        None
+    }
+}
+
+/// How often the file is read again while a launcher is open.
+const EVERY: Duration = Duration::from_secs(5);
+
+/// What the last reading found, and when. Kept when the file cannot be read: a moment without
+/// the share changes nothing for the students.
+static KNOWN: Mutex<Option<Known>> = Mutex::new(None);
+
+struct Known {
+    state: Option<State>,
+    at: Instant,
+}
+
+static WATCHING: OnceLock<std::thread::JoinHandle<()>> = OnceLock::new();
+/// What [`said`] counts.
+static SAID: AtomicU64 = AtomicU64::new(0);
+
+/// Reads the file now. What it says replaces what was known, when it can be read; whether what
+/// is known changed.
+pub fn refresh() -> bool {
+    let read = if crate::club::has_root() {
+        State::read(&crate::club::root())
+    } else {
+        Ok(None)
+    };
+    let mut known = KNOWN
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let state = read.unwrap_or_else(|_| known.as_ref().and_then(|known| known.state.clone()));
+    let changed = known.as_ref().is_none_or(|before| before.state != state);
+    *known = Some(Known {
+        state,
+        at: Instant::now(),
+    });
+    if changed {
+        SAID.fetch_add(1, Ordering::Relaxed);
+    }
+    changed
+}
+
+/// What is known of the file, read again first when that was done more than [`EVERY`] ago.
+fn known<T>(with: impl FnOnce(Option<&State>) -> T) -> T {
+    let stale = KNOWN
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .as_ref()
+        .is_none_or(|known| known.at.elapsed() > EVERY);
+    if stale {
+        refresh();
+    }
+    with(
+        KNOWN
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_ref()
+            .and_then(|known| known.state.as_ref()),
+    )
+}
+
+/// What the club's administration says, as far as this launcher knows: what was read at most
+/// [`EVERY`] ago, else read now. `None` when the club has no file.
+pub fn current() -> Option<State> {
+    known(|state| state.cloned())
+}
+
+/// Reads the file again every [`EVERY`] on a thread of its own, from the first call on: a club
+/// its administration locks is closed to this launcher while it is open.
+pub fn watch() {
+    WATCHING.get_or_init(|| {
+        std::thread::spawn(|| loop {
+            refresh();
+            std::thread::sleep(EVERY);
+        })
+    });
+}
+
+/// How many times what is known of the file changed since this program started: a window that
+/// follows what the administration says reads it again when this moves.
+pub fn said() -> u64 {
+    SAID.load(Ordering::Relaxed)
+}
+
+/// Why the session of this launcher plays nothing, as far as it knows: `None` when it may.
+pub fn refusal() -> Option<Refusal> {
+    let login = crate::identity::login()?;
+    known(|state| state.and_then(|state| refusal_in(state, &login)))
 }
 
 /// A session's identifier: SHA-256 of the salt, then of its login in lower case, in hexadecimal.
@@ -194,6 +327,37 @@ mod tests {
         assert_eq!(decode("0"), None);
         assert_eq!(decode("zz"), None);
         assert_eq!(decode("0z"), None);
+    }
+
+    /// A locked club lets nobody play; a session kept out is kept out whatever the case of its
+    /// login; the others play.
+    #[test]
+    fn a_locked_club_lets_nobody_play_and_a_kept_out_session_plays_no_longer() {
+        let mut state = State {
+            salt: hex(b"a salt"),
+            ..Default::default()
+        };
+        assert_eq!(refusal_in(&state, "dupont.marie"), None);
+        state.excluded.push(state.id("Dupont.Marie"));
+        assert_eq!(refusal_in(&state, "dupont.marie"), Some(Refusal::KeptOut));
+        assert_eq!(refusal_in(&state, "durand.marie"), None);
+        state.locked = true;
+        assert_eq!(refusal_in(&state, "durand.marie"), Some(Refusal::Locked));
+        for (refusal, said) in [
+            (
+                Refusal::Locked,
+                "The club is closed by its supervisor: nobody plays until it is opened again.",
+            ),
+            (
+                Refusal::KeptOut,
+                "This session is not allowed in the club anymore. See the club's supervisor.",
+            ),
+        ] {
+            assert_eq!(
+                refusal.message(),
+                crate::i18n::tr_in(crate::i18n::current(), said)
+            );
+        }
     }
 
     /// Only a name the game takes can be imposed.
