@@ -116,3 +116,8 @@ est là et obéit aux ordres comme la fenêtre d'un élève : c'est le poste dis
 - « Ouvrir au LAN » (depuis le menu pause du jeu) n'est pas couvert par la console distante.
 - Un élève qui écrit lui-même dans `online\` peut prendre d'avance un prénom : l'administration
   le corrige en imposant les noms.
+- `online\` est à tous : un élève qui y écrit peut y montrer une fausse ligne (un autre prénom,
+  un autre poste, l'identifiant d'un autre) ou une fausse réponse de son launcher. Une exclusion
+  et un nom imposé portent sur l'identifiant de la ligne choisie : regarder le poste où l'élève
+  est assis. Un ordre, lui, se fait sur le vrai launcher du poste, et seuls les siens y passent
+  (signés).
