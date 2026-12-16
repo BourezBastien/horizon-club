@@ -10,6 +10,7 @@
 - **Un serveur ouvert à tout le club.** Dès sa création, un serveur hébergé depuis la page Serveurs peut être rejoint par tous les élèves ; son créateur, qui en est l'opérateur, peut le réserver à lui et à ses amis, qu'il choisit sur des cartes : une par ami, une par élève qui a son launcher ouvert. La barre latérale garde les serveurs des amis et ceux où l'élève a joué.
 - **Installé en deux gestes.** Un programme, ouvert dans le dossier partagé, s'occupe de tout ; un fichier, `HorizonClub.exe`, se copie sur le bureau de chaque poste. Les mondes et les réglages d'un élève restent sur son poste.
 - **Mis à jour au même endroit.** Le launcher vit en un seul exemplaire sur le partage : une mise à jour là-bas, et chaque poste a la nouvelle version à son ouverture suivante.
+- **L'administration du club dans une fenêtre** (depuis la 0.7.0) : la console des serveurs hébergés par les élèves, exclure un élève ou lui imposer un nom, tout arrêter, derrière le code à six chiffres d'une application d'authentification.
 
 ## Installer
 
@@ -47,6 +48,15 @@ Un élève l'ouvre : son nom vient de sa session Windows, il n'a aucun compte à
 
 Les élèves n'interdisent plus personne depuis la 0.6.3 : le créateur d'un serveur hébergé y est opérateur du niveau qui joue avec le jeu (mode de jeu, téléportation, objets), et `ban` et `kick` lui sont refusés dans le jeu comme dans la console.
 
+### Administrer le club
+
+Depuis la 0.7.0, `admin\HorizonClubAdmin.exe` ouvre l'administration du club, depuis la session du responsable, sur n'importe quel poste de la salle.
+
+1. Ouvrir l'installateur **depuis la session du responsable** : c'est elle qui pourra lire les clés. La première fois, sa dernière bande montre **le code maître, une seule fois** : le noter.
+2. Ouvrir `admin\HorizonClubAdmin.exe` : scanner l'image avec son application d'authentification, taper le code à six chiffres qu'elle montre, puis le code maître. Ensuite, à chaque ouverture, le code de l'application.
+
+La fenêtre a trois pages : **Serveurs** (la console à distance des serveurs hébergés, les arrêter, les redémarrer, s'y faire opérateur), **Élèves** (qui est venu, exclure du club, rétablir, imposer un nom) et **Club** (l'état, la version). « Tout arrêter » arrête le club jusqu'à la prochaine ouverture. Trois codes faux de suite verrouillent tout le club : le code de l'application puis le code maître le rouvrent, et un nouveau code maître est montré. Le détail est dans [docs/school-edition/admin.md](docs/school-edition/admin.md).
+
 ### Mettre à jour
 
 Une seule fois, dans le dossier du club : télécharger le nouveau `HorizonClubSetup.exe` et l'ouvrir là. Il met à jour le launcher et le jeu, et garde `club.toml`. Chaque poste a la nouvelle version à son ouverture suivante. Le jeu d'avant reste dans `core\` ; il peut être supprimé une fois que plus personne ne joue.
@@ -67,13 +77,15 @@ Une seule fois, dans le dossier du club : télécharger le nouveau `HorizonClubS
 - Les serveurs créés avant la 0.6.0 n'acceptaient que leur créateur et ses amis, sans que personne l'ait choisi. Depuis cette version, chacun s'ouvre à tout le club la première fois que son créateur ouvre la page Serveurs (ou le démarre) ; rien à faire.
 - Un serveur hébergé n'apparaît pas chez les autres : il n'est annoncé que pendant qu'il tourne, et l'onglet Multijoueur se rafraîchit toutes les 5 secondes, à son ouverture aussi.
 - Un launcher qui plante laisse un rapport dans `%LOCALAPPDATA%\HorizonClub\launcher\crash-reports\`.
+- La fenêtre d'administration dit de l'ouvrir depuis la session du responsable : cette session ne lit pas `admin\keys\`. C'est normal chez un élève ; chez le responsable, c'est que le club a été installé depuis un autre compte que le sien (un administrateur du serveur de fichiers peut supprimer `admin\keys\` : l'administration repart de zéro).
+- Plus personne ne joue et la fenêtre dit que le club est verrouillé : trois codes ont été ratés. Le code de l'application, puis le code maître, le rouvrent.
 
 ### Les fichiers d'une release
 
 | Fichier | Rôle | Où sur le partage |
 |---|---|---|
 | `HorizonClubSetup.exe` | l'installateur : le seul à télécharger, à ouvrir dans le dossier partagé | il pose le reste lui-même |
-| `HorizonClub.exe` | le fichier à copier sur le bureau de chaque poste | racine |
+| `HorizonClub.exe` | le fichier à copier sur le bureau de chaque poste | racine ; l'installateur en pose une copie dans `admin\` sous le nom `HorizonClubAdmin.exe`, qui ouvre l'administration |
 | `HorizonClubLauncher.exe` | le launcher | `app\<version>\` |
 | `club-admin.exe` | l'outil en ligne de commande du responsable | `admin\` |
 | `core.zip` | le jeu, construit par GitHub | déballé dans `core\<build>\` |
