@@ -5,6 +5,7 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 use horizon_launcher_scenery::{art, glass, rain, scene, sky};
+mod admin_window;
 mod blocks_chrome;
 mod blocks_play;
 mod blocks_settings;

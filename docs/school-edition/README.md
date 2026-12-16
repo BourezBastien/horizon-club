@@ -23,12 +23,17 @@ Décisions prises avec le responsable du club :
 ├─ HorizonClub.exe                   l'amorce ; porte l'adresse du dossier : le fichier à copier
 │                                    sur le bureau de chaque poste
 ├─ club.toml                         la configuration du club
+├─ club-admin.json                   ce que dit l'administration : verrou, exclusions, noms imposés
 ├─ app\current.txt, app\<version>\   le launcher, versionné : une mise à jour = une ligne
 ├─ core\<build>\                     horizon-client.exe, horizon-server.exe, horizon-prepare.exe
 │   └─ .local\horizon-client\26.3\   les fichiers du jeu : une seule copie pour le collège
 ├─ online\                           les serveurs en ligne créés par les élèves, et online\people\,
-│                                    qui dit qui a ouvert son launcher
-└─ admin\club-admin.exe              les outils du responsable
+│                                    qui dit qui a ouvert son launcher ; online\orders\ et
+│                                    online\answers\ : les ordres de l'administration et leurs réponses
+└─ admin\
+    ├─ HorizonClubAdmin.exe          l'administration du club (admin.md) ; porte l'adresse du dossier
+    ├─ club-admin.exe                les outils du responsable
+    └─ keys\                         les clés de l'administration : le responsable seul les lit
 
 %LOCALAPPDATA%\HorizonClub\          par poste et par session Windows
 ├─ launcher\                         réglages, journaux, copie locale du jeu, serveurs hébergés
@@ -132,19 +137,21 @@ Deux gestes, et aucun des deux ne demande de commande.
 
    Il fait tout, dans cet ordre :
 
-   - **les programmes** : l'amorce à la racine, le launcher dans `app\<version>\` avec `current.txt`, `club-admin.exe` dans `admin\`. Les fichiers de la release posés à côté de lui servent tels quels (installation sans réseau) ; sinon il les télécharge de GitHub ; dans les deux cas chacun est vérifié par son empreinte.
+   - **les programmes** : l'amorce à la racine, le launcher dans `app\<version>\` avec `current.txt`, `club-admin.exe` dans `admin\`, et depuis la 0.7.0 l'amorce une seconde fois dans `admin\` sous le nom `HorizonClubAdmin.exe` : l'administration du club ([admin.md](admin.md)). Les fichiers de la release posés à côté de lui servent tels quels (installation sans réseau) ; sinon il les télécharge de GitHub ; dans les deux cas chacun est vérifié par son empreinte.
    - **`club.toml` modèle**, s'il n'y en a pas : rien n'y est à changer pour jouer. Puis `managed.txt`.
    - **le jeu**. La release porte un build (`core.zip`, que le workflow `club release` construit). L'installateur le déballe dans `core\<build>\`, prend ses fichiers sur Mojang et les prépare : une dizaine de minutes, selon le réseau. Rouvert dans un dossier qui tient déjà le jeu de cette release, il le garde et ne télécharge rien ; une release plus récente apporte le sien, et le club le joue. `core\release.txt` dit de quelle archive vient le build en place.
-   - **l'adresse du dossier, écrite dans `HorizonClub.exe`** (`launcher/src/bin/club_admin/address.rs`) : une copie de ce fichier, prise sur le bureau d'un poste, y lit l'adresse et démarre le launcher du partage.
+   - **l'adresse du dossier, écrite dans `HorizonClub.exe`** (`launcher/src/bin/club_admin/address.rs`) : une copie de ce fichier, prise sur le bureau d'un poste, y lit l'adresse et démarre le launcher du partage. Depuis la 0.7.0, `admin\HorizonClubAdmin.exe` la porte aussi : copiée sur le bureau du responsable, elle ouvre l'administration de n'importe où.
    - **les droits**, quand le dossier est un partage et que la session peut les changer (`launcher/src/bin/club_admin/share.rs`) : les comptes connectés (`*S-1-5-11`) lisent le dossier et écrivent dans `online\`. Rien n'est retiré. Sinon, une ligne jaune donne les deux commandes `icacls` à lancer sur le serveur. Un dossier qui n'est pas un partage a une ligne jaune aussi : les autres postes ne le verront pas.
+   - **les clés de l'administration**, depuis la 0.7.0, quand le club n'en a pas (`draw_keys`, [admin.md](admin.md)) : `admin\keys\`, fermé aux élèves, et **le code maître montré une seule fois, dans la bande de fin**. Rouvert, l'installateur n'y touche plus.
 
    | Dossier | Contenu | Responsable | Élèves |
    |---|---|---|---|
-   | racine | `HorizonClub.exe`, `club.toml`, `managed.txt` | écrit | lecture |
+   | racine | `HorizonClub.exe`, `club.toml`, `managed.txt`, `club-admin.json` | écrit | lecture |
    | `app\` | le launcher, version par version, et `current.txt` | écrit | lecture |
    | `core\` | les builds du jeu et leurs fichiers | écrit | lecture |
-   | `online\` | les serveurs hébergés par les élèves, annoncés là, et `online\people\` | écrit | écrit |
-   | `admin\` | `club-admin.exe` | écrit | lecture (l'outil n'écrit que là où la session a le droit) |
+   | `online\` | les serveurs hébergés par les élèves, annoncés là, `online\people\`, et les ordres de l'administration (`online\orders\`, `online\answers\`) | écrit | écrit |
+   | `admin\` | `club-admin.exe`, `HorizonClubAdmin.exe` | écrit | lecture (l'outil n'écrit que là où la session a le droit) |
+   | `admin\keys\` | les clés de l'administration | le compte qui installe | aucun droit |
 
    Le partage lui-même (son nom, qui peut l'ouvrir) se règle avec l'outil du serveur, et doit laisser le groupe des élèves modifier : les droits du dossier font le reste. Avec un partage en lecture seule pour les élèves, `online\` reste fermé aux élèves, et leur launcher le dit. `tools/school/setup-share.ps1` restreint encore `admin\` aux responsables : il n'est plus nécessaire, et il accepte `-WhatIf` pour montrer ce qu'il ferait.
 

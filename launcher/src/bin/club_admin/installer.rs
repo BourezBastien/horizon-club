@@ -13,8 +13,11 @@
 //!   release's game, it keeps it and downloads nothing; a newer release brings its own, which
 //!   the club then plays. `--game` names a build, for a script;
 //! - the root program is given the folder's address ([`address`]): the copy of it a PC's desktop
-//!   holds finds the club from there;
-//! - on a share, students are given the rights they need ([`share::let_students_in`]).
+//!   holds finds the club from there; its twin in `admin\`, the administration's window's
+//!   program, carries it too;
+//! - on a share, students are given the rights they need ([`share::let_students_in`]);
+//! - the administration's keys are drawn, once ([`draw_keys`]): its master code is shown in the
+//!   band at the end, and never again.
 //!
 //! A failure is said, and the window stays until Enter when nobody asked otherwise: it opens by
 //! a double-click, and would close by itself before its last line is read.
@@ -160,7 +163,8 @@ impl Game {
 
 /// Installs Horizon Club into `folder`: the release's programs ([`update::setup`]), the folders a
 /// club folder holds, `club.toml` when there is none, `managed.txt`, the game ([`put_game`]),
-/// the root program's address, and the students' rights on a share.
+/// the root program's address, the students' rights on a share, and the administration's keys
+/// ([`draw_keys`]).
 fn install_into(
     folder: &Path,
     beside: &Path,
@@ -291,6 +295,61 @@ fn install_into(
             )
         );
     }
+    // The administration's window's program is the root program under another name, and carries
+    // the address too: opened from admin\, or from wherever the supervisor copied it, it opens
+    // the administration. Without the address it still opens it from admin\.
+    let admin_window = folder.join("admin").join(update::ADMIN_WINDOW);
+    let file = admin_window.display().to_string();
+    match address::write_again(&admin_window, folder) {
+        Ok(()) => say!(
+            Level::Done,
+            "{}",
+            trf(
+                "{file} opens the club's administration from the supervisor's session.",
+                &[("file", &file)]
+            )
+        ),
+        Err(why) => say!(
+            Level::Warn,
+            "{}",
+            trf(
+                "{file} carries no address ({why}): opened from the club's admin\\ folder, it \
+                 opens the administration all the same.",
+                &[("file", &file), ("why", &why)]
+            )
+        ),
+    }
+    // The administration's keys: drawn once, here and now, where only this session writes. The
+    // master code is said in the band at the end, and never again. Once they are there, nothing
+    // touches them: an install opened again changes no key.
+    let keys = draw_keys(folder);
+    match &keys {
+        KeysDrawn::Drawn(_) => say!(
+            Level::Done,
+            "{}",
+            trf(
+                "The administration's keys are drawn in {folder}, closed to the students.",
+                &[(
+                    "folder",
+                    &admin_keys::Keys::at(folder).folder.display().to_string()
+                )]
+            )
+        ),
+        KeysDrawn::Kept => say!(
+            Level::Detail,
+            "{}",
+            tr("The administration's keys are already there: nothing of them is changed.")
+        ),
+        KeysDrawn::Refused(why) => say!(
+            Level::Warn,
+            "{}",
+            trf(
+                "The administration's keys were not drawn ({why}). Opened from the supervisor's \
+                 session, the administration's window will offer to draw them.",
+                &[("why", why)]
+            )
+        ),
+    }
     // The next installer on this computer knows the game may be here.
     club::remember(folder);
     // The last word: a band across the window, green when all is in place, then what is left to
@@ -305,6 +364,24 @@ fn install_into(
         .to_string(),
     );
     band.push(root_program.display().to_string());
+    if let KeysDrawn::Drawn(master) = &keys {
+        band.push(
+            trf(
+                "Master code of the administration: {code}. Note it now: it is shown only once, \
+                 and it is the only way to open the club again after three codes missed.",
+                &[("code", master)],
+            )
+            .to_string(),
+        );
+        band.push(
+            trf(
+                "From your own session, on any PC of the room, open {file}: the code of six \
+                 digits of your authenticator application is asked for each time.",
+                &[("file", &file)],
+            )
+            .to_string(),
+        );
+    }
     out::blank();
     out::banner(how, &band);
     if !yes {
@@ -349,6 +426,34 @@ fn ended(game: &Game, addressed: bool, version: &str) -> (out::Banner, Vec<Strin
 /// Set in the tool an older installer handed over to ([`hand_over`]): it does not hand over in
 /// its turn.
 const HANDED: &str = "HORIZON_CLUB_HANDED_OVER";
+
+/// What became of the administration's keys (`admin_keys`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum KeysDrawn {
+    /// Drawn by this install: the master code, to show once.
+    Drawn(String),
+    /// Already there: nothing of them is touched.
+    Kept,
+    /// Not drawn: why, with what to run by hand.
+    Refused(String),
+}
+
+/// The administration's keys (`admin_keys::Keys::create`), for a club whose administration was
+/// never set up: drawn in a folder closed to the students, for the account that installs. A club
+/// that has them keeps them, whoever installs again.
+fn draw_keys(folder: &Path) -> KeysDrawn {
+    let keys = admin_keys::Keys::at(folder);
+    if keys.exists() {
+        return KeysDrawn::Kept;
+    }
+    match keys.create() {
+        Ok(first) => match keys.drawn_at_install() {
+            Ok(()) => KeysDrawn::Drawn(first.master),
+            Err(why) => KeysDrawn::Refused(why),
+        },
+        Err(why) => KeysDrawn::Refused(why),
+    }
+}
 
 /// Lets the tool the release just installed, in `admin\`, finish: this program is older than it.
 /// That tool's exit code.
@@ -589,7 +694,7 @@ fn newest_release(beside: &Path) -> Result<update::Release, String> {
 /// the club's server.
 const MODEL: &str = r#"# Horizon Club : la configuration du club. Chaque ligne a une valeur par défaut :
 # sans rien changer, le club joue. C'est ici qu'on change le nom du club ou qu'on ajoute le
-# serveur du club. Après une modification : admin\club-admin.exe sync
+# serveur du club. Après une modification : rouvrir HorizonClubSetup.exe (il réécrit managed.txt)
 
 [club]
 name = "Club Minecraft"          # le titre de la fenêtre
@@ -709,5 +814,31 @@ mod tests {
         let (how, lines) = ended(&Game::Later, false, "0.6.3");
         assert_eq!(how, out::Banner::Attention);
         assert_eq!(lines.len(), 3, "{lines:?}");
+    }
+
+    /// The administration's keys are drawn by the install that finds none, in a folder closed to
+    /// the students, and the master code comes back to be shown once; an install opened again
+    /// keeps them.
+    #[cfg(windows)]
+    #[test]
+    fn the_install_draws_the_administration_s_keys_once() {
+        let root = tempfile::tempdir().unwrap();
+        let keys = admin_keys::Keys::at(root.path());
+        assert!(!keys.exists());
+        let KeysDrawn::Drawn(master) = draw_keys(root.path()) else {
+            panic!("the keys are drawn");
+        };
+        assert_eq!(master.len(), 6);
+        assert!(
+            keys.drawn_by_installer(),
+            "the door asks for that master code the first time"
+        );
+        assert!(keys.accepts_master(&master));
+        assert_eq!(
+            admin_keys::closed(&keys.folder, &admin_keys::own_sid().unwrap()),
+            admin_keys::Closed::Yes
+        );
+        assert_eq!(draw_keys(root.path()), KeysDrawn::Kept);
+        assert!(keys.accepts_master(&master), "kept as it was");
     }
 }

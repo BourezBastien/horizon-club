@@ -17,6 +17,11 @@
 //!
 //! It gives the launcher no arguments: it only goes to the launcher's folder and starts the
 //! launcher by its name. The launcher finds the club's folder from its own place.
+//!
+//! Under the name `HorizonClubAdmin.exe` ([`ADMIN_WINDOW`]), the same program is the
+//! administration's: the installer puts it in `admin\` with the address too, and it starts the
+//! launcher with `--admin`, the one argument that opens the club's administration. It sets no PC
+//! up: that is the root program's, from a student's desktop.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 use std::path::{Path, PathBuf};
@@ -32,6 +37,10 @@ mod rules;
 const LAUNCHER: &str = "HorizonClubLauncher.exe";
 /// This program's name, as the share's root and every PC's desktop hold it.
 const PROGRAM: &str = "HorizonClub.exe";
+/// The same program under the administration's name, in `admin\`.
+const ADMIN_WINDOW: &str = "HorizonClubAdmin.exe";
+/// The launcher's argument that opens the club's administration.
+const ADMINISTRATE: &str = "--admin";
 /// The file that says a folder is the club's: its configuration.
 const CLUB_FILE: &str = "club.toml";
 /// The product's folder in the user's local data: the logs.
@@ -91,6 +100,10 @@ fn main() {
     {
         std::process::exit(set_up(&exe, &asked(arguments)));
     }
+    // Under the administration's name, this program opens the administration.
+    let administration = exe
+        .file_name()
+        .is_some_and(|name| name.eq_ignore_ascii_case(ADMIN_WINDOW));
     let found = root_of(&exe);
     // `HORIZON_BOOTSTRAP_WHERE`: says which folder it would start the launcher from (the address
     // its file carries, when it carries one), and starts nothing. For a check of a copy of this
@@ -126,11 +139,11 @@ fn main() {
         // Said as it is, with what mends it: not as a folder where nothing is installed.
         Where::None => fail(&data, &say(Message::NoAddress, &[&exe.display()])),
     };
-    if std::env::var_os("HORIZON_BOOTSTRAP_NO_PC_SETUP").is_none() {
+    if std::env::var_os("HORIZON_BOOTSTRAP_NO_PC_SETUP").is_none() && !administration {
         pc_setup(&exe, &root, &data);
     }
     let _ = std::fs::create_dir_all(&data);
-    let code = match run(&root, &data) {
+    let code = match run(&root, &data, administration) {
         Ok(code) => code,
         Err(message) => fail(&data, &message),
     };
@@ -143,7 +156,8 @@ fn main() {
 /// is named by the share's own path: the one the installer wrote, and every PC reaches.
 #[derive(Debug, PartialEq, Eq)]
 enum Where {
-    /// In the program's own folder.
+    /// In the program's own folder; for the administration's program, in the one above its
+    /// `admin\`.
     Here(PathBuf),
     /// At the address the program carries.
     There(PathBuf),
@@ -158,14 +172,33 @@ enum Where {
 
 fn root_of(exe: &Path) -> Where {
     let beside = exe.parent().map(PathBuf::from).unwrap_or_default();
-    if beside.join("app").join("current.txt").is_file() {
-        return Where::Here(machine::unmapped(&beside));
+    if let Some(root) = club_around(&beside, |folder| {
+        folder.join("app").join("current.txt").is_file()
+    }) {
+        return Where::Here(machine::unmapped(&root));
     }
     match address() {
         Some(root) if root.join(CLUB_FILE).is_file() => Where::There(machine::unmapped(&root)),
         Some(address) => Where::Unreachable(address),
         None => Where::None,
     }
+}
+
+/// The club's folder around the place `beside` a program sits in, where `installed` says a
+/// folder is one: that place itself (the root program at the share's root), else the one above
+/// it when the place is called `admin` (the administration's program).
+fn club_around(beside: &Path, installed: impl Fn(&Path) -> bool) -> Option<PathBuf> {
+    if installed(beside) {
+        return Some(beside.to_path_buf());
+    }
+    let in_admin = beside
+        .file_name()
+        .is_some_and(|name| name.eq_ignore_ascii_case("admin"));
+    in_admin
+        .then(|| beside.parent())
+        .flatten()
+        .filter(|root| installed(root))
+        .map(Path::to_path_buf)
 }
 
 /// The address this program's file carries, if the installer wrote one. Read in spite of the
@@ -520,7 +553,7 @@ fn put_desktop(exe: &Path, desktop: &Path) -> Result<(), String> {
     })
 }
 
-fn run(root: &Path, data: &Path) -> Result<i32, String> {
+fn run(root: &Path, data: &Path, administration: bool) -> Result<i32, String> {
     let version = read_version(&current_file(root))?;
     let folder = root.join("app").join(version.get());
     if !folder.join(LAUNCHER).is_file() {
@@ -532,7 +565,8 @@ fn run(root: &Path, data: &Path) -> Result<i32, String> {
     // The launcher is found by its name: its folder comes first in the search path the launcher
     // starts with (Rust looks there before the system folders, never in the current folder).
     std::env::set_current_dir(&folder).map_err(|_| say(Message::Go, &[&folder.display()]))?;
-    let status = start(&folder).map_err(|e| say(Message::Start, &[&e.to_string()]))?;
+    let status =
+        start(&folder, administration).map_err(|e| say(Message::Start, &[&e.to_string()]))?;
     let code = status.code().unwrap_or(1);
     if code != 0 {
         log_line(data, &say(Message::Exited, &[&code.to_string()]));
@@ -582,9 +616,12 @@ fn read_version(path: &Path) -> Result<Version, String> {
 }
 
 /// Start the launcher, the one program of the folder it is looked for in (`LAUNCHER`): a fixed
-/// name, no argument, no shell, nothing to read.
-fn start(folder: &Path) -> std::io::Result<std::process::ExitStatus> {
+/// name, one fixed argument or none, no shell, nothing to read.
+fn start(folder: &Path, administration: bool) -> std::io::Result<std::process::ExitStatus> {
     let mut command = Command::new("HorizonClubLauncher.exe");
+    if administration {
+        command.arg(ADMINISTRATE);
+    }
     command
         .env("PATH", search_path(folder))
         .stdin(Stdio::null())
@@ -795,6 +832,20 @@ mod tests {
     fn the_mark_opens_the_place() {
         assert_eq!(&place()[..MARK.len()], &MARK);
         assert!(place()[MARK.len()..].iter().all(|byte| *byte == 0xFF));
+    }
+
+    /// The administration's program sits in the `admin\` of the club's folder: the club is the
+    /// one above. A program in an `admin\` of nowhere is not answered for.
+    #[test]
+    fn the_administration_s_program_opens_the_club_above_its_admin_folder() {
+        let club = Path::new(r"\\serveur\Horizon");
+        let admin = club.join("admin");
+        let installed = |folder: &Path| folder == club;
+        assert_eq!(club_around(&admin, installed), Some(club.to_path_buf()));
+        assert_eq!(club_around(club, installed), Some(club.to_path_buf()));
+        let elsewhere = Path::new(r"C:\Users\Public\Desktop");
+        assert_eq!(club_around(&elsewhere.join("admin"), installed), None);
+        assert_eq!(club_around(elsewhere, installed), None);
     }
 
     /// Where the club is found for a program: nowhere when it carries no address, and what is

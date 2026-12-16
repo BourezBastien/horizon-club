@@ -765,6 +765,9 @@ impl Launcher {
                 let person = online::Person {
                     name: name.clone(),
                     computer: online::computer(),
+                    id: horizon_launcher::club_state::current()
+                        .zip(horizon_launcher::identity::login())
+                        .map_or(String::new(), |(state, login)| state.id(&login)),
                     at: server_list::now(),
                 };
                 if online::write_person(&dir, &person).is_err()

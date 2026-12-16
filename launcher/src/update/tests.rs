@@ -341,6 +341,7 @@ fn a_share_is_installed_from_the_files_beside_the_installer_then_from_the_releas
             root.path().join("app").join("0.4.0").join(LAUNCHER),
             root.path().join(BOOTSTRAP),
             root.path().join("admin").join(ADMIN),
+            root.path().join("admin").join(ADMIN_WINDOW),
         ]
     );
     assert_eq!(read(&installed.files[0]), launcher, "the file beside");
@@ -351,12 +352,17 @@ fn a_share_is_installed_from_the_files_beside_the_installer_then_from_the_releas
     );
     assert_eq!(read(&installed.files[2]), admin);
     assert_eq!(
+        read(&installed.files[3]),
+        bootstrap,
+        "the administration's window's program"
+    );
+    assert_eq!(
         std::fs::read_to_string(root.path().join("app").join("current.txt")).unwrap(),
         "0.4.0\n"
     );
     // Per file: where it came from (two lines when downloaded) and where it landed; then
-    // current.txt.
-    assert_eq!(heard.len(), 9, "{heard:#?}");
+    // current.txt. The bootstrap's file, wanted for two places, is downloaded once.
+    assert_eq!(heard.len(), 11, "{heard:#?}");
     // Nothing half-written is left, and installing again changes nothing.
     let stray = |folder: &Path| {
         std::fs::read_dir(folder)
@@ -392,7 +398,7 @@ fn a_share_is_installed_from_the_files_beside_the_installer_then_from_the_releas
     })
     .unwrap();
     assert_eq!(again, installed);
-    assert_eq!(heard.len(), 7, "{heard:#?}");
+    assert_eq!(heard.len(), 9, "{heard:#?}");
     assert!(
         heard.iter().all(|(step, _)| *step != Step::Checked),
         "nothing was downloaded: {heard:?}"

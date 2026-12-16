@@ -32,6 +32,9 @@ pub struct State {
     pub key: String,
     /// Nobody plays, and the hosted servers stop, until the administration opens the club again.
     pub locked: bool,
+    /// The same, by the supervisor's own hand (« Tout arrêter »): the application's code opens the
+    /// club again, where [`State::locked`] asks for the master code's too.
+    pub stopped: bool,
     /// The sessions kept out of the club, by identifier.
     pub excluded: Vec<String>,
     /// The name a session plays under, whatever its login says, by identifier.
@@ -134,7 +137,7 @@ impl Refusal {
 
 /// What the file says of a session: why it plays nothing, or nothing.
 pub fn refusal_in(state: &State, login: &str) -> Option<Refusal> {
-    if state.locked {
+    if state.locked || state.stopped {
         Some(Refusal::Locked)
     } else if state.excludes(&state.id(login)) {
         Some(Refusal::KeptOut)
@@ -281,6 +284,7 @@ mod tests {
             salt: "00ff".into(),
             key: "ab".into(),
             locked: true,
+            stopped: true,
             excluded: vec!["one".into()],
             names: BTreeMap::from([("two".into(), "Marie_D".into())]),
         };
@@ -343,6 +347,12 @@ mod tests {
         assert_eq!(refusal_in(&state, "durand.marie"), None);
         state.locked = true;
         assert_eq!(refusal_in(&state, "durand.marie"), Some(Refusal::Locked));
+        // Stopped by the supervisor's own hand: the same for the students.
+        state.locked = false;
+        state.stopped = true;
+        assert_eq!(refusal_in(&state, "durand.marie"), Some(Refusal::Locked));
+        state.stopped = false;
+        assert_eq!(refusal_in(&state, "durand.marie"), None);
         for (refusal, said) in [
             (
                 Refusal::Locked,

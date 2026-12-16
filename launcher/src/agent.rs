@@ -1,8 +1,9 @@
 //! The orders the club's administration sends to the launchers, and what each answers
 //! (docs/school-edition/admin.md). They write to each other in the club's folder, as the lock
-//! does: `admin\orders\<computer>.hc1` holds the orders for one computer, one to a line, and
-//! `admin\answers\<computer>.json` what its launcher answered. No port and no rule of the
-//! firewall: students write in the club's folder already, so a mailbox is nobody's proof. The
+//! does: `online\orders\<computer>.hc1` holds the orders for one computer, one to a line, and
+//! `online\answers\<computer>.json` what its launcher answered. No port and no rule of the
+//! firewall, and no new right on the share: students write in `online\` already, so a mailbox is
+//! nobody's proof. The
 //! administration signs each order with the key in `admin\keys\`
 //! ([`crate::admin_keys::Keys::signing`]), and a launcher checks the signature with the public
 //! half every PC reads in `club-admin.json`. No order is taken twice, none for another computer,
@@ -31,9 +32,9 @@ const LATE: u64 = 120;
 const REMEMBER: usize = 4096;
 /// How many answers a launcher keeps for the administration to read.
 pub const KEPT: usize = 64;
-/// The folder under `admin\` where the orders wait, one file for a computer.
+/// The folder under `online\` where the orders wait, one file for a computer.
 pub const ORDERS: &str = "orders";
-/// The folder under `admin\` where the answers wait, one file for a computer.
+/// The folder under `online\` where the answers wait, one file for a computer.
 pub const ANSWERS: &str = "answers";
 /// How often a launcher looks in its mailbox while the administration writes to it, and while
 /// it doesn't.
@@ -230,7 +231,8 @@ pub struct Reply {
     pub said: Value,
 }
 
-/// The mailboxes of the club's folder, for one computer: [`crate::club::root`]'s `admin\`.
+/// The mailboxes of the club's folder, for one computer: [`crate::club::root`]'s `online\`, where
+/// the installer lets students write. `admin\` they read only, so nothing of theirs goes there.
 pub struct Post {
     folder: PathBuf,
     computer: String,
@@ -240,7 +242,7 @@ impl Post {
     /// The mailboxes of the club at `root`, for the computer named.
     pub fn new(root: &Path, computer: &str) -> Self {
         Self {
-            folder: root.join("admin"),
+            folder: root.join(crate::club::ONLINE_DIR),
             computer: computer.to_owned(),
         }
     }

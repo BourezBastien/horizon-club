@@ -3,7 +3,8 @@ name: club release
 # that started it (docs/school-edition/README.md, « Publier une nouvelle version »):
 #
 #   HorizonClubLauncher.exe   the launcher, which goes to app\<version>\ on the club's share
-#   HorizonClub.exe           the bootstrap, which goes to the share's root
+#   HorizonClub.exe           the bootstrap, which goes to the share's root; the installer puts
+#                             the same file in admin\ as HorizonClubAdmin.exe (the administration)
 #   club-admin.exe            the supervisor's tool, which goes to admin\
 #   HorizonClubSetup.exe      the same tool under the installer's name: opened, it installs
 #   core.zip                  the game's build (since 0.5.0): the installer unpacks it into core\

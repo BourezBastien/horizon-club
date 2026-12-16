@@ -30,7 +30,7 @@ mod share;
 use clap::{Parser, Subcommand};
 use horizon_launcher::backend;
 use horizon_launcher::i18n::{self, tr, trf};
-use horizon_launcher::{address, club, config, downloads, mojang, sources, update};
+use horizon_launcher::{address, admin_keys, club, config, downloads, mojang, sources, update};
 use out::{Banner, Level};
 use report::Finding;
 use std::fs;

@@ -11,6 +11,7 @@
 //! | `signing`     | the 32 bytes the orders are signed with             |
 //! | `count.json`  | [`Counters`]                                       |
 //! | `owner`       | the account the folder was closed for (a SID)       |
+/// | `at-install`  | nothing: the installer drew the keys, and showed the master code |
 use crate::i18n::{tr, trf};
 use crate::totp;
 use serde::{Deserialize, Serialize};
@@ -27,6 +28,7 @@ const MASTER: &str = "master";
 const SIGNING: &str = "signing";
 const COUNT: &str = "count.json";
 const OWNER: &str = "owner";
+const AT_INSTALL: &str = "at-install";
 
 /// After how many codes missed in a row the club is locked.
 pub const LIMIT: u8 = 3;
@@ -156,11 +158,28 @@ impl Keys {
         })
     }
 
+    /// Notes that the installer drew the keys: it showed the master code, to nobody at the
+    /// keyboard of the door's first opening, which asks for it then (`admin_door`).
+    pub fn drawn_at_install(&self) -> Result<(), String> {
+        put(&self.folder.join(AT_INSTALL), b"")
+    }
+
+    /// Whether the installer drew the keys.
+    pub fn drawn_by_installer(&self) -> bool {
+        self.folder.join(AT_INSTALL).is_file()
+    }
+
     /// A new secret for the six-digit code, for a new telephone: the old one is good no more.
     pub fn new_secret(&self) -> Result<Vec<u8>, String> {
         let secret = totp::new_secret();
-        replace(&self.folder.join(CODE), totp::base32(&secret).as_bytes())?;
+        self.adopt_secret(&secret)?;
         Ok(secret.to_vec())
+    }
+
+    /// Writes `secret` as the secret of the six-digit code: one drawn by the door
+    /// (`admin_door`), kept until the new telephone showed it.
+    pub fn adopt_secret(&self, secret: &[u8]) -> Result<(), String> {
+        replace(&self.folder.join(CODE), totp::base32(secret).as_bytes())
     }
 
     /// A new master code, shown once: the old one is good no more.
@@ -288,8 +307,13 @@ pub fn protect(folder: &Path, owner: &str) -> Result<(), String> {
 pub fn closed(folder: &Path, owner: &str) -> Closed {
     #[cfg(windows)]
     {
-        let saved =
-            std::env::temp_dir().join(format!("horizon-club-keys-{}.acl", std::process::id()));
+        // Its own file each time: two looks at once (the tests) read each other's otherwise.
+        static LOOKED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let saved = std::env::temp_dir().join(format!(
+            "horizon-club-keys-{}-{}.acl",
+            std::process::id(),
+            LOOKED.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
         let looked =
             icacls(&[folder.as_os_str(), "/save".as_ref(), saved.as_os_str()]).and_then(|_| {
                 let bytes = fs::read(&saved).map_err(|e| e.to_string());

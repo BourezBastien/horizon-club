@@ -133,6 +133,19 @@ fn open() -> Result<(), String> {
 
 fn host(name: &str) -> Result<(), String> {
     let player = player()?;
+    // What the launcher's window does from its start (`launcher_setup`): it follows what the
+    // club's administration says and obeys its signed orders, and says who is at this computer.
+    // For a try of the administration's window (`HORIZON_ADMIN_TRY=console` there).
+    horizon_launcher::club_state::watch();
+    horizon_launcher::agent::watch();
+    let person = online::Person {
+        name: player.clone(),
+        computer: online::computer(),
+        id: horizon_launcher::club_state::current()
+            .zip(horizon_launcher::identity::login())
+            .map_or(String::new(), |(state, login)| state.id(&login)),
+        at: server_list::now(),
+    };
     let tag = build()?;
     // A listed server of that name is hosted again (one `old` made); otherwise one is made,
     // open to the club.
@@ -209,7 +222,9 @@ fn host(name: &str) -> Result<(), String> {
                 println!("JOINED by {} ({} s after RUNNING)", who.name, up);
             }
         }
-        // Announced while it runs, as the window does every ten seconds.
+        // Announced while it runs, as the window does every ten seconds; who is here as long
+        // as the launcher would be open.
+        let _ = online::write_person(&club::online_dir(), &person);
         if up.is_some() && announced.elapsed() >= Duration::from_secs(10) {
             announced = Instant::now();
             let announcement = online::Announcement {
@@ -227,6 +242,7 @@ fn host(name: &str) -> Result<(), String> {
         std::thread::sleep(Duration::from_millis(500));
     }
     let _ = online::remove(&club::online_dir());
+    let _ = online::remove_person(&club::online_dir(), &player);
     let stopped = servers::run(&tag, &entry.dir, &["stop"])
         .map(|_| ())
         .map_err(|p| p.message);

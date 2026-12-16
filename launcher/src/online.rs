@@ -192,6 +192,11 @@ pub struct Person {
     /// wrote it says nothing.
     #[serde(default)]
     pub computer: String,
+    /// The identifier of their session in the club (`club_state::State::id`): what the
+    /// administration keeps out of the club, or names. A hash of the login: nothing a student
+    /// reads as one. A launcher of before it wrote it, or a club without the file, says nothing.
+    #[serde(default)]
+    pub id: String,
     /// When their launcher wrote it: seconds since the Unix epoch, by its own clock.
     pub at: u64,
 }
@@ -201,8 +206,9 @@ impl Person {
     pub fn text(&self) -> String {
         let name = serde_json::Value::String(self.name.clone()).to_string();
         let computer = serde_json::Value::String(self.computer.clone()).to_string();
+        let id = serde_json::Value::String(self.id.clone()).to_string();
         format!(
-            "{{\"name\": {name}, \"computer\": {computer}, \"at\": {}}}",
+            "{{\"name\": {name}, \"computer\": {computer}, \"id\": {id}, \"at\": {}}}",
             self.at
         )
     }
@@ -578,6 +584,7 @@ mod tests {
         let person = |name: &str, at: u64| Person {
             name: name.into(),
             computer: "PC-CLUB".into(),
+            id: format!("{name}-identifier"),
             at,
         };
         // The folder is not laid out yet: writing makes it.
@@ -587,18 +594,20 @@ mod tests {
         let folder = people_dir(&dir);
         assert_eq!(
             std::fs::read_to_string(folder.join("Jdupont.json")).unwrap(),
-            r#"{"name": "Jdupont", "computer": "PC-CLUB", "at": 1763800000}"#
+            r#"{"name": "Jdupont", "computer": "PC-CLUB", "id": "Jdupont-identifier", "at": 1763800000}"#
         );
         assert_eq!(
             parse_person(&person("Alice", AT).text()),
             Some(person("Alice", AT))
         );
-        // A launcher of before it wrote the computer: read all the same, as one that says none.
+        // A launcher of before it wrote the computer and the identifier: read all the same, as
+        // one that says none.
         assert_eq!(
             parse_person(r#"{"name": "Alice", "at": 1}"#),
             Some(Person {
                 name: "Alice".into(),
                 computer: String::new(),
+                id: String::new(),
                 at: 1,
             })
         );

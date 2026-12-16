@@ -28,6 +28,9 @@ pub const SUMS: &str = "SHA256SUMS.txt";
 pub const BOOTSTRAP: &str = "HorizonClub.exe";
 /// The supervisor's tool, in the share's `admin\`.
 pub const ADMIN: &str = "club-admin.exe";
+/// The administration's window's program, in the share's `admin\`: the bootstrap's own file under
+/// another name, which starts the launcher with `--admin` (launcher/bootstrap/src/main.rs).
+pub const ADMIN_WINDOW: &str = "HorizonClubAdmin.exe";
 /// The game's build in a release, since 0.5.0: a zip whose one folder is the build
 /// (`core\<tag>\`), with what the preparer reads beside the programs.
 pub const CORE: &str = "core.zip";
@@ -75,15 +78,27 @@ pub enum Place {
     Launcher,
     /// `admin\club-admin.exe`.
     Admin,
+    /// `admin\HorizonClubAdmin.exe`: the bootstrap's file, opening the administration's window.
+    AdminWindow,
 }
 
 impl Place {
     /// Its file's name in a release.
     pub fn name(self) -> &'static str {
         match self {
-            Place::Bootstrap => BOOTSTRAP,
+            Place::Bootstrap | Place::AdminWindow => BOOTSTRAP,
             Place::Launcher => LAUNCHER,
             Place::Admin => ADMIN,
+        }
+    }
+
+    /// Where it is put in a club's folder.
+    pub fn target(self, root: &Path) -> PathBuf {
+        match self {
+            Place::Bootstrap => root.join(BOOTSTRAP),
+            Place::AdminWindow => root.join("admin").join(ADMIN_WINDOW),
+            Place::Admin => root.join("admin").join(ADMIN),
+            Place::Launcher => root.join("app").join(LAUNCHER),
         }
     }
 }
@@ -216,8 +231,9 @@ pub fn sums(release: &Release, beside: &Path) -> Result<Vec<u8>, String> {
 }
 
 /// Installs a release into `root` from the start: the launcher in `app\<version>\` with
-/// `app\current.txt` naming it, the bootstrap at the root, and the supervisor's tool in
-/// `admin\`, each checked against the release's list of hashes. The files in `beside` (a folder
+/// `app\current.txt` naming it, the bootstrap at the root, the supervisor's tool in
+/// `admin\`, and there the administration's window's program, which is the bootstrap's file,
+/// each checked against the release's list of hashes. The files in `beside` (a folder
 /// holding the release's own files, as its download gives them) are used when they are there and
 /// are the release's; so is what is already in place when it is the release's, as an install of
 /// the same release leaves it; what is missing is downloaded. `said` hears each step. `root` is
@@ -230,50 +246,76 @@ pub fn setup(
 ) -> Result<Installed, String> {
     let sums = sums(release, beside)?;
     let mut files = Vec::new();
-    for place in [Place::Launcher, Place::Bootstrap, Place::Admin] {
+    // What was taken for each of the release's files: one that two places share (the
+    // bootstrap's) is taken, and downloaded, once.
+    let mut taken: Vec<(&'static str, Vec<u8>)> = Vec::new();
+    for place in [
+        Place::Launcher,
+        Place::Bootstrap,
+        Place::Admin,
+        Place::AdminWindow,
+    ] {
         let name = place.name();
         let target = match place {
-            Place::Bootstrap => root.join(BOOTSTRAP),
-            Place::Admin => root.join("admin").join(ADMIN),
             Place::Launcher => folder_of(root, &release.version)?.join(LAUNCHER),
+            other => other.target(root),
         };
-        let from_beside = std::fs::read(beside.join(name))
-            .ok()
-            .filter(|bytes| is_release_file(place, bytes, &sums));
-        let in_place = std::fs::read(&target)
-            .ok()
-            .filter(|bytes| is_release_file(place, bytes, &sums));
-        let bytes = match (from_beside, in_place) {
-            (Some(bytes), _) => {
-                said(
-                    Step::Taking,
-                    crate::i18n::trf("{name}: the file beside the installer.", &[("name", name)]),
-                );
-                bytes
-            }
-            (None, Some(bytes)) => {
-                said(
-                    Step::Taking,
-                    crate::i18n::trf(
-                        "{name}: already in place, and the release's.",
-                        &[("name", name)],
-                    ),
-                );
-                bytes
-            }
-            (None, None) => {
-                said(
-                    Step::Taking,
-                    crate::i18n::trf("{name}: downloading…", &[("name", name)]),
-                );
-                let bytes = fetch(release, name, &sums)?;
-                said(
-                    Step::Checked,
-                    crate::i18n::trf("{name}: checked by its hash.", &[("name", name)]),
-                );
-                bytes
+        let already = taken
+            .iter()
+            .find(|(of, _)| *of == name)
+            .map(|(_, bytes)| bytes.clone());
+        let bytes = if let Some(bytes) = already {
+            said(
+                Step::Taking,
+                crate::i18n::trf(
+                    "{name}: the release's file, taken already.",
+                    &[("name", name)],
+                ),
+            );
+            bytes
+        } else {
+            let from_beside = std::fs::read(beside.join(name))
+                .ok()
+                .filter(|bytes| is_release_file(place, bytes, &sums));
+            let in_place = std::fs::read(&target)
+                .ok()
+                .filter(|bytes| is_release_file(place, bytes, &sums));
+            match (from_beside, in_place) {
+                (Some(bytes), _) => {
+                    said(
+                        Step::Taking,
+                        crate::i18n::trf(
+                            "{name}: the file beside the installer.",
+                            &[("name", name)],
+                        ),
+                    );
+                    bytes
+                }
+                (None, Some(bytes)) => {
+                    said(
+                        Step::Taking,
+                        crate::i18n::trf(
+                            "{name}: already in place, and the release's.",
+                            &[("name", name)],
+                        ),
+                    );
+                    bytes
+                }
+                (None, None) => {
+                    said(
+                        Step::Taking,
+                        crate::i18n::trf("{name}: downloading…", &[("name", name)]),
+                    );
+                    let bytes = fetch(release, name, &sums)?;
+                    said(
+                        Step::Checked,
+                        crate::i18n::trf("{name}: checked by its hash.", &[("name", name)]),
+                    );
+                    bytes
+                }
             }
         };
+        taken.push((name, bytes.clone()));
         put(&target, &bytes)?;
         said(
             Step::Placed,
@@ -457,14 +499,15 @@ pub fn verify_named(file: &[u8], sums: &[u8], name: &str) -> Result<(), String> 
     verify_file(file, sums, name)
 }
 
-/// Whether `bytes` are the release's file of `place`: what its list of hashes names; for the root
-/// program, that file with a club folder's address written in the place it carries, as an
-/// install leaves it beside the installer when the installer stays in the club's folder.
+/// Whether `bytes` are the release's file of `place`: what its list of hashes names; for the
+/// bootstrap's two files, that file with a club folder's address written in the place it
+/// carries, as an install leaves it beside the installer when the installer stays in the club's
+/// folder.
 fn is_release_file(place: Place, bytes: &[u8], sums: &[u8]) -> bool {
     if verify_named(bytes, sums, place.name()).is_ok() {
         return true;
     }
-    place == Place::Bootstrap
+    matches!(place, Place::Bootstrap | Place::AdminWindow)
         && crate::address::reset(bytes)
             .is_some_and(|pristine| verify_file(&pristine, sums, place.name()).is_ok())
 }

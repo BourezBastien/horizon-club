@@ -9,8 +9,9 @@ use std::path::{Path, PathBuf};
 pub(crate) const CONFIG_FILE: &str = "club.toml";
 /// The rule of the game, the supervisor's tool writes it and the game reads it (`--managed`).
 const MANAGED_FILE: &str = "managed.txt";
-/// Where the launchers that host a server announce it, one JSON file each (`online.rs`).
-const ONLINE_DIR: &str = "online";
+/// Where the launchers that host a server announce it, one JSON file each (`online.rs`), and
+/// where the administration and the launchers write to each other (`agent.rs`).
+pub const ONLINE_DIR: &str = "online";
 /// How many folders up from the current directory the root is searched for, at most.
 const WALK_UP: usize = 4;
 

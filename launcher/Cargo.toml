@@ -1,6 +1,6 @@
 [package]
 name = "horizon-launcher"
-version = "0.6.3"
+version = "0.7.0"
 edition = "2021"
 license = "LGPL-3.0-or-later"
 description = "The club's launcher: lists its game builds and starts the game, or a server a student hosts"
@@ -41,6 +41,8 @@ httpdate = "1"
 sha2 = "0.10"
 # The administration signs the orders it sends to the launchers (`agent`); already in the lockfile.
 ring = "0.17"
+# The key of an authenticator application, as a picture to scan (`admin_window`).
+qrcode = { version = "0.14", default-features = false }
 flate2 = "1"
 toml = "1.1"
 zip = { version = "9.1.3", default-features = false, features = ["deflate"] }

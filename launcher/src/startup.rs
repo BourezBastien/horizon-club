@@ -69,45 +69,73 @@ fn run_launcher() {
     let title = horizon_launcher::config::Config::load()
         .map(|config| config.club.name)
         .unwrap_or_else(|_| horizon_launcher::config::Config::default().club.name);
+    // The club's administration's window (`--admin`): its own door, its three pages.
+    let admin = admin_window::wanted();
     gpui_platform::application()
         .with_assets(blocks::Assets)
         .run(move |cx: &mut App| {
             add_fonts(cx);
             cx.bind_keys(key_bindings());
-            cx.on_action(|_: &Quit, cx| shut_down(cx));
-            // The key press is being handled inside the window, so the window can only be
-            // removed once that update has finished.
-            cx.on_action(|_: &CloseWindow, cx| {
-                cx.defer(|cx| {
-                    for window in cx.windows() {
-                        let _ = window.update(cx, |_, window, _| window.remove_window());
-                    }
-                })
-            });
+            // The administration's window stops no server: it hosts none, and the computers of
+            // the room are not its own.
+            if admin {
+                cx.on_action(|_: &Quit, cx| cx.quit());
+                cx.on_action(|_: &CloseWindow, cx| {
+                    cx.defer(|cx| {
+                        for window in cx.windows() {
+                            let _ = window.update(cx, |_, window, _| window.remove_window());
+                        }
+                    })
+                });
+            } else {
+                cx.on_action(|_: &Quit, cx| shut_down(cx));
+                // The key press is being handled inside the window, so the window can only be
+                // removed once that update has finished.
+                cx.on_action(|_: &CloseWindow, cx| {
+                    cx.defer(|cx| {
+                        for window in cx.windows() {
+                            let _ = window.update(cx, |_, window, _| window.remove_window());
+                        }
+                    })
+                });
+            }
             cx.set_menus(menus());
-            let bounds = Bounds::centered(None, size(px(1180.), px(760.)), cx);
-            cx.open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    window_min_size: Some(size(px(960.), px(600.))),
-                    titlebar: Some(titlebar::options(&title)),
-                    #[cfg(target_os = "linux")]
-                    window_decorations: Some(gpui::WindowDecorations::Client),
-                    app_id: Some("horizon-launcher".into()),
-                    // GPUI draws a window without focus at most every 33 ms to save energy. A
-                    // benchmark's window often starts without it (KDE keeps focus from windows
-                    // a background process opens), and it measures drawing, not that limit.
-                    inactive_frame_interval: if perf::Bench::wanted() {
-                        None
-                    } else {
-                        WindowOptions::default().inactive_frame_interval
-                    },
-                    ..Default::default()
+            let options = |cx: &mut App| WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                    None,
+                    size(px(1180.), px(760.)),
+                    cx,
+                ))),
+                window_min_size: Some(size(px(960.), px(600.))),
+                titlebar: Some(titlebar::options(&title)),
+                #[cfg(target_os = "linux")]
+                window_decorations: Some(gpui::WindowDecorations::Client),
+                app_id: Some("horizon-launcher".into()),
+                // GPUI draws a window without focus at most every 33 ms to save energy. A
+                // benchmark's window often starts without it (KDE keeps focus from windows
+                // a background process opens), and it measures drawing, not that limit.
+                inactive_frame_interval: if perf::Bench::wanted() {
+                    None
+                } else {
+                    WindowOptions::default().inactive_frame_interval
                 },
-                |window, cx| cx.new(|cx| crate::window_root::Shell::new(window, cx)),
-            )
-            .expect("window");
-            cx.on_window_closed(|cx, _| shut_down(cx)).detach();
+                ..Default::default()
+            };
+            let options = options(cx);
+            if admin {
+                cx.open_window(options, |window, cx| {
+                    cx.new(|cx| admin_window::Admin::new(window, cx))
+                })
+                .expect("window");
+            } else {
+                cx.open_window(options, |window, cx| {
+                    cx.new(|cx| crate::window_root::Shell::new(window, cx))
+                })
+                .expect("window");
+            }
+            if !admin {
+                cx.on_window_closed(|cx, _| shut_down(cx)).detach();
+            }
             cx.activate(true);
         });
 }

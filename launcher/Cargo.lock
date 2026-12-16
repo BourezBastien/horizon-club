@@ -2985,7 +2985,7 @@ version = "0.1.0"
 
 [[package]]
 name = "horizon-launcher"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -3009,6 +3009,7 @@ dependencies = [
  "objc2-app-kit 0.3.2",
  "png 0.18.1",
  "proc-macro2",
+ "qrcode",
  "raw-window-handle",
  "reqwest",
  "ring",
@@ -5512,6 +5513,12 @@ checksum = "7f6d64c71eb498fe9eae14ce4ec935c555749aef511cca85b5568910d6e48001"
 dependencies = [
  "bytemuck",
 ]
+
+[[package]]
+name = "qrcode"
+version = "0.14.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d68782463e408eb1e668cf6152704bd856c78c5b6417adaee3203d8f4c1fc9ec"
 
 [[package]]
 name = "quick-error"
