@@ -122,9 +122,11 @@ impl Admin {
         }
         let mut door = Door::at(&root);
         door.arrive();
-        // A try of the window nobody sits at.
-        if let Ok(what) = std::env::var("HORIZON_ADMIN_TRY") {
-            door.tried(&what);
+        // A try of the window nobody sits at (`HORIZON_ADMIN_TRY`): the door is opened as its
+        // hook says, and a page may be named (`students`, `club`). Set only for a try.
+        let tried = std::env::var("HORIZON_ADMIN_TRY").ok();
+        if let Some(what) = &tried {
+            door.tried(what);
         }
         let account = horizon_launcher::config::Config::load()
             .map(|config| config.club.name)
@@ -140,7 +142,11 @@ impl Admin {
             refused: None,
             qr: None,
             qr_secret: None,
-            page: Page::Servers,
+            page: match tried.as_deref() {
+                Some("students") => Page::Students,
+                Some("club") => Page::Club,
+                _ => Page::Servers,
+            },
             club,
             people: Vec::new(),
             known,
@@ -160,7 +166,7 @@ impl Admin {
             log_scroll: Scrollbar::default(),
             scale: 1.,
             looked: Instant::now(),
-            try_console: std::env::var("HORIZON_ADMIN_TRY").is_ok_and(|what| what == "console"),
+            try_console: tried.as_deref() == Some("console"),
             _appearance: appearance,
         };
         this.opened();
